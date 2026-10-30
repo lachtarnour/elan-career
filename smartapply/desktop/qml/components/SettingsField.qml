@@ -24,7 +24,7 @@ ColumnLayout {
         FRANCETRAVAIL_CLIENT_ID: "Identifiant de l’application", FRANCETRAVAIL_CLIENT_SECRET: "Secret de l’application", FRANCETRAVAIL_SCOPE: "Autorisations API", FRANCETRAVAIL_TIMEOUT: "Délai réseau maximum (secondes)",
         APIFY_TOKEN: "Jeton API Apify", LINKEDIN_CONTRACT_TYPE: "Types de contrat", LINKEDIN_EXPERIENCE_LEVEL: "Niveaux d’expérience", LINKEDIN_REMOTE: "Modes de travail",
         LINKEDIN_DATE_POSTED: "Ancienneté des offres", LINKEDIN_HTTP_TIMEOUT: "Délai réseau maximum (secondes)", LINKEDIN_POLL_WAIT_SECONDS: "Intervalle de suivi (secondes)",
-        LINKEDIN_READ_MAX_ATTEMPTS: "Tentatives de lecture maximum", LINKEDIN_READ_FAILURE_BUDGET_SECONDS: "Durée maximum des reprises (secondes)", LINKEDIN_MAX_CONCURRENT_RUNS: "Collectes simultanées", LINKEDIN_MAX_RESULTS: "Résultats maximum par requête",
+        LINKEDIN_READ_MAX_ATTEMPTS: "Tentatives de lecture maximum", LINKEDIN_READ_FAILURE_BUDGET_SECONDS: "Durée maximum des reprises (secondes)", LINKEDIN_MAX_CONCURRENT_RUNS: "Collectes simultanées", LINKEDIN_MAX_RESULTS: "Résultats par requête par défaut",
         WTTJ_COOKIE: "Cookie de connexion", WTTJ_MAX_PAGES: "Pages maximum", WTTJ_PAGES: "Nombre de pages à parcourir", WTTJ_PER_PAGE: "Offres par page",
         WTTJ_INCLUDE_COMPANY_PROFILE: "Inclure le profil de l’entreprise", WTTJ_SKIP_FAILED_JOBS: "Ignorer les offres indisponibles", WTTJ_TIMEOUT: "Délai réseau maximum (secondes)",
         WTTJ_DELAY_SECONDS: "Pause entre les requêtes (secondes)", WTTJ_ANALYZER_METADATA_FIELDS: "Informations transmises à l’analyse"

@@ -87,7 +87,7 @@ class Settings(BaseSettings):
     # Legacy values up to 5 still parse, but the LinkedIn runtime enforces a
     # hard safety ceiling of three Actor runs per fixed cohort.
     linkedin_max_concurrent_runs: int = Field(default=3, ge=1, le=5)
-    linkedin_max_results: int = Field(default=50, ge=1, le=300)
+    linkedin_max_results: int = Field(default=50, ge=1)
 
     # Welcome to the Jungle personalized matches
     wttj_cookie: str = Field(default="")

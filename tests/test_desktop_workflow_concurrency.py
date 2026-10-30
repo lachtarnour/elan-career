@@ -461,3 +461,12 @@ def test_current_analysis_generation_controllers_and_search_really_overlap(make_
     releases["generation"].set()
     wait_until(lambda: not bridge.busy)
     assert observations == {"analysis": True, "search": False, "generation": False}
+
+
+def test_search_accepts_result_count_above_qt_integer_range(make_bridge, monkeypatch):
+    bridge = make_bridge()
+    bridge.service.search_jobs = lambda **kwargs: None
+    calls = []
+    monkeypatch.setattr(bridge, "_run", lambda *args, **kwargs: calls.append(kwargs))
+    bridge.searchJobs("AI Engineer", "France", ["linkedin"], "2147483648", "week")
+    assert calls[0]["max_results"] == 2147483648

@@ -569,18 +569,19 @@ def test_pipeline_uses_configured_linkedin_default_when_unbounded(
     assert report.persisted == 12
 
 
-def test_pipeline_rejects_linkedin_limit_above_configured_max(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_pipeline_accepts_linkedin_limit_above_configured_default(monkeypatch) -> None:
+    from unittest.mock import Mock
+
     from smartapply.config import get_settings
     from smartapply.pipeline import Pipeline
 
     monkeypatch.setenv("LINKEDIN_MAX_RESULTS", "1")
     get_settings.cache_clear()
     pipeline = Pipeline(llm=MockLLMProvider())
-
-    with pytest.raises(ValueError, match="LINKEDIN_MAX_RESULTS"):
-        pipeline.ingest("linkedin", "Data Scientist", max_results=3)
+    collect = Mock()
+    monkeypatch.setattr(pipeline._ingestor, "collect_source", collect)
+    pipeline.collect_source("linkedin", "Data Scientist", max_results=5000)
+    assert collect.call_args.kwargs["max_results"] == 5000
 
 
 def test_process_pending_can_analyze_only_selected_jobs() -> None:

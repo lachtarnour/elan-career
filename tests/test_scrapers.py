@@ -1110,17 +1110,17 @@ def test_linkedin_cancellation_aborts_known_run_and_keeps_partial_dataset(mocker
     assert post_mock.call_args_list[1].args[0].endswith("/actor-runs/run-cancel/abort")
 
 
-def test_linkedin_apify_rejects_limit_above_configured_max(mocker, monkeypatch) -> None:
+@pytest.mark.parametrize("requested", [301, 5000, 2**31])
+def test_linkedin_apify_accepts_limit_above_configured_default(mocker, monkeypatch, requested) -> None:
     from smartapply.config import get_settings
 
     monkeypatch.setenv("LINKEDIN_MAX_RESULTS", "1")
     get_settings.cache_clear()
-    post_mock = mocker.patch("smartapply.scrapers.linkedin.requests.post")
-
-    s = LinkedInJobsScraper(token="fake-apify-token")
-    with pytest.raises(ScraperConfigError, match="LINKEDIN_MAX_RESULTS"):
-        list(s.search("Data Scientist", max_results=3))
-    post_mock.assert_not_called()
+    post_mock, _ = _mock_apify_success(mocker, [])
+    scraper = LinkedInJobsScraper(token="fake-apify-token")
+    list(scraper.search("Data Scientist", max_results=requested, experience_level=[]))
+    assert post_mock.call_args.kwargs["json"]["limit"] == requested
+    assert post_mock.call_args.kwargs["params"]["maxItems"] == requested
     get_settings.cache_clear()
 
 

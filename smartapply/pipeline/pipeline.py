@@ -76,12 +76,7 @@ def freshness_kwargs(
 
 
 def _linkedin_max_results(max_results: int | None, settings) -> int:
-    requested = settings.linkedin_max_results if max_results is None else max_results
-    if requested > settings.linkedin_max_results:
-        raise ValueError(
-            f"linkedin max_results exceeds LINKEDIN_MAX_RESULTS ({settings.linkedin_max_results})."
-        )
-    return requested
+    return settings.linkedin_max_results if max_results is None else max_results
 
 
 class Pipeline:

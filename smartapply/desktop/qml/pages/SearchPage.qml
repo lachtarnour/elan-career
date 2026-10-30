@@ -20,8 +20,8 @@ Item {
     }
     function runSearch() {
         if (AppBridge.shutdownRequested || searchRunning || selectedSources().length === 0 || !queryField.text.trim()) return
-        maxResults.commitInput()
-        AppBridge.searchJobs(queryField.text, locationField.text, selectedSources(), maxResults.value, freshness.currentValue)
+        if (!maxResults.acceptableInput) { maxResults.forceActiveFocus(); return }
+        AppBridge.searchJobs(queryField.text, locationField.text, selectedSources(), maxResults.text, freshness.currentValue)
     }
     Flickable {
         id: searchScroll
@@ -135,7 +135,16 @@ Item {
                                         wrapMode: Text.WordWrap
                                     }
                                 }
-                                AppSpinBox { id: maxResults; from: 1; to: 100; value: 20; Layout.preferredWidth: 132 }
+                                AppField {
+                                    id: maxResults
+                                    objectName: "searchMaxResults"
+                                    text: "20"
+                                    placeholderText: "Nombre de résultats"
+                                    validator: RegularExpressionValidator { regularExpression: /[1-9][0-9]*/ }
+                                    inputMethodHints: Qt.ImhDigitsOnly
+                                    Layout.preferredWidth: 132
+                                    onAccepted: root.runSearch()
+                                }
                             }
                             RowLayout {
                                 Layout.fillWidth: true

@@ -222,7 +222,7 @@ class Bridge(QObject):
     def cancelSearch(self):
         self.search_cancellations += 1
 
-    @Slot(str, str, "QVariantList", int, str)
+    @Slot(str, str, "QVariantList", str, str)
     def searchJobs(self, query, location, sources, max_results, date_posted):
         self.search_requests.append((query, location, sources, max_results, date_posted))
 
@@ -1668,12 +1668,14 @@ start = search.findChild(QQuickItem, "searchStartAction")
 cancel = search.findChild(QQuickItem, "searchCancelAction")
 query = search.findChild(QQuickItem, "searchQuery")
 query.setProperty("text", "Custom AI role")
+search.findChild(QQuickItem, "searchMaxResults").setProperty("text", "2147483648")
 search.findChild(QQuickItem, "searchLocation").setProperty("text", "Paris")
 assert start.property("enabled") is True
 assert cancel.property("visible") is False
 QMetaObject.invokeMethod(start, "clicked")
 assert len(bridge.search_requests) == 1
 assert bridge.search_requests[0][:3] == ("Custom AI role", "Paris", ["serpapi"])
+assert bridge.search_requests[0][3] == "2147483648"
 bridge.search_running = True
 bridge.search_label = "Recherche France Travail · 20 offres reçues"
 bridge.busyChanged.emit()

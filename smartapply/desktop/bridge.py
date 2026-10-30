@@ -1372,13 +1372,14 @@ class DesktopBridge(QObject):
             self.diagnosticsChanged.emit()
         self._check_shutdown()
 
+    @Slot(str, str, "QVariantList", str, str)
     @Slot(str, str, "QVariantList", int, str)
     def searchJobs(  # noqa: N802
         self,
         query: str,
         location: str,
         sources: list[str],
-        max_results: int,
+        max_results: int | str,
         date_posted: str,
     ) -> None:
         if not query.strip():
@@ -1400,6 +1401,15 @@ class DesktopBridge(QObject):
                 "warning",
             )
             return
+        try:
+            result_count = int(max_results)
+            if result_count <= 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            self.toastRequested.emit(
+                "Recherche incomplète", "Indiquez un nombre entier positif de résultats.", "warning"
+            )
+            return
         self._run(
             "Recherche en cours",
             self.service.search_jobs,
@@ -1408,7 +1418,7 @@ class DesktopBridge(QObject):
             query=query,
             location=location,
             sources=list(sources),
-            max_results=max_results,
+            max_results=result_count,
             date_posted=date_posted,
             serpapi_hl="en,fr",
             cancellable=True,

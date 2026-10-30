@@ -13,7 +13,7 @@ LinkedIn, tout en gardant les champs bruts dans `source_data` pour audit.
 | Collecte | Runs Apify asynchrones suivis par identifiant, avec titre, localisation, fraîcheur, contrat, niveau et modalité. |
 | Filtre local | Utilise contrat, lieu, remote/hybrid et niveau d'expérience LinkedIn. |
 | Analyse LLM | Envoie un bloc compact : URL LinkedIn/apply, recruteur si présent, entreprise et faits structurés. |
-| Limite API | La valeur demandée s'applique à chaque requête LinkedIn, avec `LINKEDIN_MAX_RESULTS` comme maximum configurable (jusqu'à `300`). Aucun plafond global sur le cumul des résultats. |
+| Limite API | La valeur demandée s'applique à chaque requête LinkedIn, avec `LINKEDIN_MAX_RESULTS` comme valeur par défaut, sans plafond applicatif. Aucun plafond global sur le cumul des résultats. |
 | Limite produit | Les offres `EASY_APPLY` peuvent ne pas exposer d'URL externe de candidature. |
 
 ## Configuration
@@ -30,7 +30,7 @@ LinkedIn, tout en gardant les champs bruts dans `source_data` pour audit.
 | `LINKEDIN_READ_MAX_ATTEMPTS` | Nombre maximal d'échecs réseau consécutifs pendant la lecture d'un run ou dataset connu, par défaut `5`. |
 | `LINKEDIN_READ_FAILURE_BUDGET_SECONDS` | Durée maximale d'une même série d'échecs réseau, par défaut `180` secondes. |
 | `LINKEDIN_MAX_CONCURRENT_RUNS` | Taille configurée des cohortes. Les anciennes valeurs `4` ou `5` restent acceptées, mais le plafond effectif est toujours `3` runs Actor. |
-| `LINKEDIN_MAX_RESULTS` | Limite par requête LinkedIn/Apify ; défaut `50`, maximum autorisé `300`. |
+| `LINKEDIN_MAX_RESULTS` | Nombre de résultats par défaut par requête LinkedIn/Apify : `50`. Une valeur explicite remplace ce défaut, sans plafond applicatif. |
 
 ## Appels
 

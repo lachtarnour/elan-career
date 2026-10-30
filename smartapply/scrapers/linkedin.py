@@ -1270,12 +1270,7 @@ class LinkedInJobsScraper(Scraper):
             ) from exc
 
     def _resolve_max_results(self, max_results: int | None) -> int:
-        limit = self.default_max_results if max_results is None else max_results
-        if limit > self.default_max_results:
-            raise ScraperConfigError(
-                f"LinkedIn max_results exceeds LINKEDIN_MAX_RESULTS ({self.default_max_results})."
-            )
-        return limit
+        return self.default_max_results if max_results is None else max_results
 
     def _to_raw_job(self, raw: dict[str, Any]) -> RawJob | None:
         title = _text(raw.get("title"))
