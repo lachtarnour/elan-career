@@ -406,36 +406,21 @@
       font: inherit;
     }
 
-    .inline-link {
-      display: inline-block;
-      width: 0.9em;
-      height: 0.9em;
-      margin-left: 4px;
-      color: var(--accent-dark);
-      position: relative;
-      text-decoration: none;
-      vertical-align: 0.02em;
+    .underlined-link {
+      text-decoration: underline;
+      text-underline-offset: 0.12em;
     }
 
-    .inline-link::before,
-    .inline-link::after {
+    a[href]:not(.underlined-link):not(.company-link)::after {
       content: "";
-      position: absolute;
-      width: 0.5em;
-      height: 0.27em;
-      border: 1.15px solid currentColor;
-      border-radius: 0.24em;
-      transform: rotate(-35deg);
-    }
-
-    .inline-link::before {
-      left: 0.07em;
-      top: 0.37em;
-    }
-
-    .inline-link::after {
-      left: 0.35em;
-      top: 0.2em;
+      display: inline-block;
+      width: 0.85em;
+      height: 0.85em;
+      margin-left: 0.2em;
+      vertical-align: -0.06em;
+      background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23083f49' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M10 13a5 5 0 0 0 7 .2l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7-.2l-3 3a5 5 0 0 0 7 7l2-2'/%3E%3C/svg%3E") center / contain no-repeat;
+      print-color-adjust: exact;
+      -webkit-print-color-adjust: exact;
     }
 
     .muted {
@@ -458,7 +443,7 @@
       </div>
       <p class="contact">
         {% for item in contact_items -%}
-        <span class="contact-item">{% if item.href %}<a href="{{ item.href }}">{{ item.label }}</a>{% else %}{{ item.label }}{% endif %}</span>
+        <span class="contact-item">{% if item.href %}<a{% if item.kind != "website" %} class="underlined-link"{% endif %} href="{{ item.href }}">{{ item.label }}</a>{% else %}{{ item.label }}{% endif %}</span>
         {%- endfor %}
       </p>
     </div>
@@ -473,7 +458,7 @@
       <div class="entry-left">{{ item.source.start_date }} &ndash; {{ item.source.end_date }}
 {{ item.source.location }}</div>
       <div class="entry-right">
-        <div class="entry-title"><strong>{{ item.source.title }}</strong>, {% if item.source.url %}<a class="name-link" href="{{ item.source.url }}">{{ item.source.company }}</a>{% else %}{{ item.source.company }}{% endif %}</div>
+        <div class="entry-title"><strong>{{ item.source.title }}</strong>, {% if item.source.url %}<a class="name-link company-link" href="{{ item.source.url }}">{{ item.source.company }}</a>{% else %}{{ item.source.company }}{% endif %}</div>
         <ul class="bullets">
           {% for bullet in item.bullets %}
           <li>{{ bullet.html }}</li>

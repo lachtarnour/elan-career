@@ -348,7 +348,11 @@ class HtmlApplicationRenderer:
             {"label": "GitHub", "href": str(identity.github)} if identity.github else None,
             {"label": "LinkedIn", "href": str(identity.linkedin)} if identity.linkedin else None,
             (
-                {"label": self._display_url(str(identity.website)), "href": str(identity.website)}
+                {
+                    "label": self._display_url(str(identity.website)),
+                    "href": str(identity.website),
+                    "kind": "website",
+                }
                 if identity.website
                 else None
             ),

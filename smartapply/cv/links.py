@@ -70,7 +70,6 @@ def render_bullet_html(text: str, links: Iterable[BulletLink]) -> Markup:
             parts.append(
                 f'<a href="{escape(segment.url)}">'
                 f"{escape(segment.text)}"
-                '<span class="inline-link" aria-hidden="true"></span>'
                 "</a>"
             )
         else:

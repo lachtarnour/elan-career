@@ -17,6 +17,7 @@ from docx.document import Document as DocxDocument
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
+from docx.text.run import Run
 
 from smartapply.cv.certificate_selection import selected_certificates
 from smartapply.cv.education import EducationDisplay, education_entries_for_english
@@ -57,36 +58,21 @@ def _remove_table_borders(table) -> None:
     tblPr.append(tblBorders)
 
 
-def _add_hyperlink_run(paragraph, text: str, url: str, font_size: Pt) -> None:
-    """Append a hyperlinked run to ``paragraph`` styled like a blue underline link."""
-    part = paragraph.part
-    r_id = part.relate_to(
+def _link_run(run: Run, url: str, *, show_icon: bool = True, underline: bool = True) -> None:
+    """Keep the label and its indicator in a single clickable Word hyperlink."""
+    r_id = run.part.relate_to(
         url,
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink",
         is_external=True,
     )
+    if show_icon:
+        run.add_text(" ↗")
+    run.underline = underline
+    run.font.color.rgb = RGBColor.from_string("1F4FD1")
     hyperlink = OxmlElement("w:hyperlink")
     hyperlink.set(qn("r:id"), r_id)
-
-    new_run = OxmlElement("w:r")
-    rPr = OxmlElement("w:rPr")
-    sz = OxmlElement("w:sz")
-    sz.set(qn("w:val"), str(int(font_size.pt * 2)))
-    rPr.append(sz)
-    color = OxmlElement("w:color")
-    color.set(qn("w:val"), "1F4FD1")
-    rPr.append(color)
-    u = OxmlElement("w:u")
-    u.set(qn("w:val"), "single")
-    rPr.append(u)
-    new_run.append(rPr)
-
-    t = OxmlElement("w:t")
-    t.text = text
-    t.set(qn("xml:space"), "preserve")
-    new_run.append(t)
-    hyperlink.append(new_run)
-    paragraph._p.append(hyperlink)
+    run._r.addprevious(hyperlink)
+    hyperlink.append(run._r)
 
 
 # -------------------- Renderer --------------------
@@ -161,19 +147,26 @@ class CvDocxRenderer:
             r.font.size = Pt(self.style.body_font_size)
             r.font.color.rgb = RGBColor.from_string(self.style.text_color_hex)
 
+        identity = self.profile.identity
         contact_bits = [
-            self.profile.identity.email,
-            self.profile.identity.phone,
-            self.profile.identity.location,
-            self.profile.identity.github,
-            self.profile.identity.linkedin,
-            self.profile.identity.website,
+            (identity.email, f"mailto:{identity.email}", False),
+            (identity.phone, None, False),
+            (identity.location, None, False),
+            (identity.github, identity.github, False),
+            (identity.linkedin, identity.linkedin, False),
+            (identity.website, identity.website, True),
         ]
-        contact = "  |  ".join(str(b) for b in contact_bits if b)
         p_contact = doc.add_paragraph()
-        r = p_contact.add_run(contact)
-        r.font.size = Pt(self.style.body_font_size)
-        r.font.color.rgb = RGBColor.from_string(self.style.muted_color_hex)
+        for label, url, show_icon in contact_bits:
+            if not label:
+                continue
+            if p_contact.text:
+                p_contact.add_run("  |  ").font.size = Pt(self.style.body_font_size)
+            run = p_contact.add_run(str(label))
+            run.font.size = Pt(self.style.body_font_size)
+            run.font.color.rgb = RGBColor.from_string(self.style.muted_color_hex)
+            if url:
+                _link_run(run, str(url), show_icon=show_icon)
         p_contact.paragraph_format.space_after = Pt(6)
 
     def _write_section(self, doc: DocxDocument, title: str, body: Callable[[], None]) -> None:
@@ -226,6 +219,8 @@ class CvDocxRenderer:
                 r1.font.size = Pt(self.style.body_font_size + 0.5)
                 r2 = p_title.add_run(src.company)
                 r2.font.size = Pt(self.style.body_font_size + 0.5)
+                if src.url:
+                    _link_run(r2, str(src.url), show_icon=False, underline=False)
                 for bullet in exp_adapted.bullets:
                     p = cell.add_paragraph(style=None)
                     p.paragraph_format.left_indent = Cm(0.3)
@@ -247,12 +242,10 @@ class CvDocxRenderer:
         prefix_run = paragraph.add_run("• ")
         prefix_run.font.size = font_size
         for segment in split_bullet_with_links(text, links):
+            run = paragraph.add_run(segment.text)
+            run.font.size = font_size
             if segment.url:
-                _add_hyperlink_run(paragraph, segment.text, segment.url, font_size)
-                _add_hyperlink_run(paragraph, " ↗", segment.url, font_size)
-            else:
-                run = paragraph.add_run(segment.text)
-                run.font.size = font_size
+                _link_run(run, segment.url)
 
     def _write_education(self, doc: DocxDocument) -> None:
         for deg in education_entries_for_english(self.profile.education):
@@ -262,12 +255,12 @@ class CvDocxRenderer:
 
             def _writer(cell, deg: EducationDisplay = deg):
                 p = cell.paragraphs[0]
-                r1 = p.add_run(deg.title)
+                label = f"{deg.title} – {deg.field}" if deg.field else deg.title
+                r1 = p.add_run(label)
                 r1.bold = False
                 r1.font.size = Pt(self.style.body_font_size + 0.5)
-                if deg.field:
-                    r2 = p.add_run(f" – {deg.field}")
-                    r2.font.size = Pt(self.style.body_font_size + 0.5)
+                if deg.url:
+                    _link_run(r1, str(deg.url))
                 p2 = cell.add_paragraph()
                 r3 = p2.add_run(deg.institution)
                 r3.font.size = Pt(self.style.body_font_size)
@@ -372,6 +365,8 @@ class CvDocxRenderer:
         name = p.add_run(proj.name)
         name.bold = False
         name.font.size = Pt(self.style.body_font_size)
+        if proj.url:
+            _link_run(name, str(proj.url))
         desc = p.add_run(f"  {proj.description}")
         desc.font.size = Pt(self.style.body_font_size)
 
@@ -390,7 +385,7 @@ class CvDocxRenderer:
             r1.bold = False
             r1.font.size = Pt(self.style.body_font_size)
             if cert.url:
-                _add_hyperlink_run(p, " ↗", str(cert.url), Pt(self.style.body_font_size))
+                _link_run(r1, str(cert.url))
             r2 = p.add_run(f" — {cert.issuer}")
             r2.font.size = Pt(self.style.body_font_size)
             if cert.description:
