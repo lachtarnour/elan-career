@@ -15,9 +15,10 @@ from smartapply.profile import get_profile
         [],
         ["proj_ner_camembert"],
         ["proj_smartapply", "proj_evidence_rag"],
+        ["proj_geometry", "proj_smartapply", "proj_evidence_rag", "proj_gpt2"],
         ["unknown_project"],
     ],
-    ids=["empty", "single", "preserve-order", "unknown-without-fallback"],
+    ids=["empty", "single", "preserve-order", "four-projects", "unknown-without-fallback"],
 )
 def adapted(request) -> AdaptedCV:
     return AdaptedCV(
@@ -54,7 +55,8 @@ def test_docx_preserves_final_project_selection(adapted: AdaptedCV) -> None:
     project_lines = [text for text in paragraphs if text.startswith("• ")]
 
     assert project_lines == [
-        f"• {project.name}  {project.description}" for project in expected
+        f"• {project.name}{' ↗' if project.url else ''}  {project.description}"
+        for project in expected
     ]
     if not adapted.selected_project_ids:
         assert "Projects" not in paragraphs

@@ -45,7 +45,7 @@ Produce JSON conforming to CVSelection: selected_project_ids, selected_certifica
 Certificate output rule: select 0 to 2 distinct IDs from the certificate catalogue in display order. Include a certificate only when it strengthens this application; return [] when none is relevant. Never invent a certificate.
 
 Project output rule:
-- Decide selected_project_ids first: exactly 3 unique projects, with a minimum and maximum of 3.
+- Decide selected_project_ids first. Select 3 or 4 unique projects. Include a fourth when it adds distinct evidence for an offer requirement.
 - Choose the strongest direct matches first, then primary projects with the best documented transferable strengths to reach 3. Explain transferable relevance honestly without inventing direct domain experience.
 - Admit at most one specialized project only for an explicit activation condition and distinct evidence. Never relax this requirement to reach 3 and never select disabled projects.
 - Return project_selection_reasons with one entry per selected id: {"project_id": "...", "reason": "...", "offer_evidence": "exact excerpt from Main tasks, Required skills or Full job description", "complementary_value": "..."}.

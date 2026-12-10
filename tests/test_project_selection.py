@@ -76,8 +76,15 @@ def draft(ids):
     )
 
 
-@pytest.mark.parametrize("ids", [["main1", "main2", "main3"], ["main3", "main1", "special1"]])
-def test_valid_policy_requires_three_distinct_allowed_projects(inputs, ids):
+@pytest.mark.parametrize(
+    "ids",
+    [
+        ["main1", "main2", "main3"],
+        ["main3", "main1", "special1"],
+        ["main1", "main2", "main3", "special1"],
+    ],
+)
+def test_valid_policy_accepts_three_or_four_distinct_allowed_projects(inputs, ids):
     assert validate_project_selection(draft(ids), *inputs) == []
 
 
@@ -107,7 +114,7 @@ def test_duplicate_does_not_count_toward_minimum(inputs):
         (["off"], "disabled_project_id"),
         (["main1", "main1"], "duplicate_project_id"),
         (["special1", "special2"], "too_many_specialized_projects"),
-        (["main1", "main2", "main3", "special1"], "too_many_projects"),
+        (["main1", "main2", "main3", "special1", "special2"], "too_many_projects:max=4"),
     ],
 )
 def test_invalid_policy_is_reported_without_mutating_response(inputs, ids, error):

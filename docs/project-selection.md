@@ -20,10 +20,10 @@ personnelle et reste dans le profil privé, sans identifiants codés dans le mot
 
 ## Parcours de génération
 
-L'appel de personnalisation existant choisit exactement trois projets distincts :
-le minimum est de trois et le maximum reste de trois. Il retient d'abord les
+L'appel de personnalisation choisit trois ou quatre projets distincts. Il retient d'abord les
 meilleures correspondances directes, puis les projets prioritaires démontrant les
-compétences transférables les plus utiles pour compléter la sélection. Il écrit
+compétences transférables les plus utiles pour compléter la sélection. Un quatrième
+projet est retenu s'il apporte une preuve distincte pour une exigence de l'offre. Il écrit
 ensuite un résumé fondé sur cette sélection. Chaque choix comporte une
 justification et un extrait exact des tâches, compétences demandées ou du texte de
 l'offre, y compris lorsque le lien repose sur des compétences transférables. La
@@ -45,7 +45,7 @@ n'est ajouté. Les anciens snapshots, créés avant cette sélection, restent
 compatibles et continuent d'afficher les certificats historiques.
 
 Le modèle juge la pertinence et la complémentarité. Le code contrôle les
-identifiants, doublons, catégories, minimum et maximum de trois projets, la limite
+identifiants, doublons, catégories, minimum de trois et maximum de quatre projets, la limite
 de certificats, la présence des justifications et l'existence des extraits cités.
 Ce dernier contrôle ne prouve pas la pertinence sémantique d'une justification.
 Ces contrôles Python sont consultatifs : leurs résultats sont conservés dans le
@@ -88,6 +88,6 @@ reçoit le profil complet et ses règles d'éligibilité.
 
 Les raisons sont conservées dans `project_selection_reasons` du snapshot CV pour
 audit, mais exclues des documents et des sources de relecture. Les anciens
-snapshots sans raisons, y compris avec moins de trois ou plus de trois projets,
+snapshots sans raisons, y compris avec moins de trois ou plus de quatre projets,
 restent lisibles. Le minimum s'applique aux nouvelles générations ; les dossiers
 existants nécessitent une régénération pour le respecter.

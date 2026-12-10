@@ -363,7 +363,7 @@ class CVSelection(BaseModel):
     # Freeze the selected content before the second call writes any summary.
     selected_project_ids: list[str] = Field(
         description=(
-            "Exactly 3 unique profile project IDs in display order for new generation. "
+            "3 or 4 unique profile project IDs in display order for new generation. "
             "Choose the strongest direct matches, then primary projects with the best "
             "transferable strengths. At most one specialized project with explicit offer "
             "evidence and complementary value. Never select disabled projects or invent fit."

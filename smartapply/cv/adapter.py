@@ -107,14 +107,14 @@ class CvAdapter:
                     "\n\nThe previous CV selection violated these rules:\n- "
                     + "\n- ".join(errors)
                     + "\nRegenerate the complete CV selection, without a summary, "
-                    "using exactly three eligible projects and zero to two relevant certificates."
+                    "using 3 or 4 unique eligible projects and zero to two relevant certificates."
                 )
             else:
                 prompt += (
                     "\n\nThe previous personalization violated project selection rules:\n- "
                     + "\n- ".join(errors)
                     + "\nRegenerate the complete CV selection, without a summary, "
-                    "using exactly three unique eligible projects and grounded reasons. "
+                    "using 3 or 4 unique eligible projects and grounded reasons. "
                     "Prefer direct matches, then the strongest primary projects with "
                     "honest transferable relevance. Never invent a direct specialty match."
                 )

@@ -16,7 +16,7 @@ from smartapply.llm.schemas import CVSelection, JobAnalysis
 from smartapply.profile import Profile
 
 MIN_PROJECTS = 3
-MAX_PROJECTS = 3
+MAX_PROJECTS = 4
 MAX_SPECIALIZED_PROJECTS = 1
 
 # Only glyph variants, never dashes/minus signs or punctuation deletion.
