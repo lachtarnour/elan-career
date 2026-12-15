@@ -323,7 +323,7 @@ LLM stages. The existing Skills and project reconstruction rules remain in place
 
 1. Generate the CV personalization with the configured smart model, apply the
    reconstruction rules, and validate the assembled CV. The same call chooses
-   zero to two relevant certificates; HTML/PDF and DOCX use only that finalized
+   zero to three relevant certificates; HTML/PDF and DOCX use only that finalized
    selection. See [project and certificate selection](project-selection.md).
 2. Write a motivation-first letter with the smart model: explain why the
    candidate wants to join this organization and work on this role's priorities.

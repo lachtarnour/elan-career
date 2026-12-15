@@ -113,6 +113,9 @@ def _register_llm_responses() -> None:
             ),
             motivation_letter_subject="Candidature - Data Scientist NLP - Camille Martin",
             motivation_letter_body=(
+                "Diplômé du master en data science d'Example University, je dispose de près "
+                "de trois ans d'expérience au total, stages compris. Je vous adresse ma "
+                "candidature pour le poste de Data Scientist NLP.\n\n"
                 "La conception de systèmes de recherche documentaire pour des équipes de santé "
                 "m'intéresse parce qu'elle relie la qualité des données à des usages concrets. "
                 "Je souhaite travailler dans une équipe où la préparation des sources, "
@@ -905,6 +908,60 @@ def test_apply_to_generates_only_application_documents() -> None:
         p.apply_to(ingested.job_ids[0])
 
 
+@pytest.mark.parametrize(
+    ("cv_pages_by_attempt", "expected_warning"),
+    [
+        ([1], None),
+        ([2, 1], None),
+        ([2] * 9, "cv_pdf_pages:2"),
+        ([3] * 9, "cv_pdf_pages:3"),
+    ],
+)
+def test_ready_dossier_warns_only_when_final_cv_pdf_spans_multiple_pages(
+    monkeypatch, cv_pages_by_attempt, expected_warning,
+) -> None:
+    from smartapply.cv import html_renderer
+    from smartapply.database.models import JobStatus
+    from smartapply.desktop.services import DesktopService
+    from smartapply.pipeline import Pipeline
+
+    _register_llm_responses()
+    attempts = iter(cv_pages_by_attempt)
+
+    def render_test_pdf(html, path, *, base_dir):
+        pages = next(attempts) if "<title>CV -" in html else 2
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(f"%PDF-1.4\n1 0 obj << /Type /Pages /Count {pages} >>\n".encode())
+        return path
+
+    monkeypatch.setattr(html_renderer, "html_to_pdf", render_test_pdf)
+    pipeline = Pipeline(llm=MockLLMProvider())
+    job_id = pipeline.ingest_text(
+        text="Build RAG pipelines with Python and PyTorch for a product team.",
+        title="Machine Learning Engineer",
+        company="PaginationCo",
+        location="Paris",
+        application_url="https://example.com/jobs/cv-pagination",
+    ).job_ids[0]
+    pipeline.process_pending(top_k_analyze=1, job_ids=[job_id])
+
+    report = pipeline.apply_to(job_id)
+
+    assert next(attempts, None) is None
+    assert report.status == JobStatus.READY_FOR_FORM_SUBMISSION
+    assert report.cv_pdf_path and Path(report.cv_pdf_path).exists()
+    warning_list = [expected_warning] if expected_warning else []
+    assert [w for w in report.validation_warnings if w.startswith("cv_pdf_pages:")] == warning_list
+
+    dossier = DesktopService().get_application(report.application_id)
+    assert dossier.status == JobStatus.READY_FOR_FORM_SUBMISSION
+    assert [w for w in dossier.warnings if w.startswith("cv_pdf_pages:")] == warning_list
+    assert [point["label"] for point in dossier.review_points if point["key"] == "cv_pdf_pages"] == (
+        ["Pagination du CV à vérifier"] if expected_warning else []
+    )
+
+
 def test_force_regenerate_refreshes_the_application_llm_cache() -> None:
     _register_llm_responses()
 
@@ -1640,15 +1697,15 @@ def test_overlimit_documents_remain_available_with_diagnostics_without_truncatio
                 generated_text = "x" * (pipeline.profile.style_guide.max_summary_length + 1)
             else:
                 body = response.motivation_letter_body
-                generated_text = body + " context" * (241 - _word_count(body))
-                assert _word_count(generated_text) == 241
+                generated_text = body + " context" * (281 - _word_count(body))
+                assert _word_count(generated_text) == 281
             return response.model_copy(update={field: generated_text})
         return response
 
     pipeline.llm.complete_json = respond
     report = pipeline.apply_to(job_id)
 
-    defect = "summary_too_long:" if field == "professional_summary" else "letter_too_long:241"
+    defect = "summary_too_long:" if field == "professional_summary" else "letter_too_long:281"
     assert report.status == JobStatus.READY_FOR_FORM_SUBMISSION
     assert any(defect in error for error in report.validation_errors)
     assert not any(error.startswith("text_review:factual:") for error in report.validation_errors)
@@ -1784,6 +1841,99 @@ def test_unresolved_document_review_is_preserved_without_blocking_the_dossier() 
         ]
         assert len(reviews) == 1
         assert json.loads(reviews[0].content) == report.document_review
+
+
+@pytest.mark.parametrize("regenerate", [False, True])
+def test_unknown_project_cannot_publish_a_ready_dossier(regenerate):
+    from sqlalchemy import select
+
+    from smartapply.config import get_settings
+    from smartapply.database import session_scope
+    from smartapply.database.models import Application, Job, JobStatus
+    from smartapply.pipeline import Pipeline
+
+    _register_llm_responses()
+    pipeline = Pipeline(llm=MockLLMProvider())
+    job_id = pipeline.ingest_text(
+        text="Build RAG pipelines with Python and PyTorch for a product team.",
+        title="Machine Learning Engineer",
+        company="UnknownProjectCo",
+        location="Paris",
+        application_url="https://example.com/jobs/unknown-project",
+    ).job_ids[0]
+    pipeline.process_pending(top_k_analyze=1, job_ids=[job_id])
+
+    previous_cv = None
+    previous_files = None
+    if regenerate:
+        previous = pipeline.apply_to(job_id)
+        with session_scope() as session:
+            previous_cv = session.get(Application, previous.application_id).cv_json
+        folder = Path(previous.docx_path).parent
+        previous_files = {file.name: file.read_bytes() for file in folder.iterdir()}
+
+    unknown_project = "proj_unknown"
+    original_complete_json = pipeline.llm.complete_json
+    calls = []
+
+    def select_unknown_project(**kwargs):
+        purpose = kwargs["purpose"]
+        calls.append(purpose)
+        if purpose == "cv_selection_correction":
+            kwargs = {**kwargs, "purpose": "cv_adaptation"}
+        response = original_complete_json(**kwargs)
+        if purpose in {"cv_adaptation", "cv_selection_correction"}:
+            response.selected_project_ids = [*response.selected_project_ids[:2], unknown_project]
+        return response
+
+    pipeline.llm.complete_json = select_unknown_project
+    with pytest.raises(RuntimeError, match=unknown_project):
+        pipeline.apply_to(job_id, force_regenerate=regenerate)
+
+    assert calls == ["cv_adaptation", "cv_selection_correction"]
+    with session_scope() as session:
+        job = session.get(Job, job_id)
+        application = session.scalar(select(Application).where(Application.job_id == job_id))
+        if regenerate:
+            assert job.status == application.status == JobStatus.READY_FOR_FORM_SUBMISSION
+            assert application.cv_json == previous_cv
+            assert {file.name: file.read_bytes() for file in folder.iterdir()} == previous_files
+        else:
+            assert job.status == JobStatus.ANALYZED
+            assert application is None
+            assert not list(get_settings().output_dir.iterdir())
+
+
+def test_tracking_cannot_mark_an_unknown_project_ready() -> None:
+    from click.testing import CliRunner
+
+    from smartapply.cli import cli
+    from smartapply.database import session_scope
+    from smartapply.database.models import Application, Job, JobStatus
+
+    with session_scope() as session:
+        job = Job(
+            source="manual", external_id="tracking", title="Example offer",
+            source_company="Example", description="Example offer",
+        )
+        session.add(job)
+        session.flush()
+        application = Application(
+            job_id=job.id, status=JobStatus.ANALYZED,
+            cv_json={"selected_project_ids": ["unknown_tracking_project"]},
+        )
+        session.add(application)
+        session.flush()
+        application_id = application.id
+
+    result = CliRunner().invoke(cli, [
+        "update-application", "--application-id", str(application_id),
+        "--status", JobStatus.READY_FOR_FORM_SUBMISSION,
+    ])
+    assert result.exit_code == 1
+    assert "unknown_tracking_project" in result.output
+    with session_scope() as session:
+        assert session.get(Application, application_id).status == JobStatus.ANALYZED
 
 
 def test_failed_generation_releases_reservation_so_retry_is_possible() -> None:

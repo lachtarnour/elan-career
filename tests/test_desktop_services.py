@@ -11,6 +11,7 @@ from PySide6.QtCore import QObject
 
 from smartapply.database import Application, Job, JobStatus, ShortlistOrigin, session_scope
 from smartapply.database.fit_ranking import current_policy_fingerprint
+from smartapply.database.models import AppSetting
 from smartapply.database.repository import (
     create_or_get_application,
     mark_analyzed,
@@ -454,6 +455,26 @@ def test_dashboard_keeps_archived_submission_in_daily_count(isolated_db) -> None
     snapshot = DesktopService().dashboard()
     assert snapshot.sent == 1
     assert snapshot.sent_by_day[-1].count == 1
+
+
+def test_dashboard_shows_daily_sends_for_the_last_30_days(isolated_db) -> None:
+    today = datetime.now().astimezone().date()
+    first_day = today - timedelta(days=29)
+    for day in (first_day, first_day - timedelta(days=1)):
+        job_id = _job(external_id=f"manual:dashboard-sent-{day}")
+        with session_scope() as session:
+            application = create_or_get_application(session, job_id)
+            application.status = JobStatus.SENT
+            application.form_submitted_at = datetime(day.year, day.month, day.day, 12).astimezone(
+                timezone.utc
+            )
+
+    points = DesktopService().dashboard().sent_by_day
+
+    assert [point.day for point in points] == [
+        (first_day + timedelta(days=offset)).isoformat() for offset in range(30)
+    ]
+    assert [point.count for point in points] == [1] + [0] * 29
 
 
 def test_job_rows_expose_generation_capability_from_analysis_state(isolated_db) -> None:
@@ -1224,6 +1245,43 @@ def test_minimum_ai_score_preference_persists_and_none_clears_it(isolated_db) ->
     assert DesktopService().minimum_llm_score_percent() == 73
     assert service.set_minimum_llm_score_percent(-1) == -1
     assert DesktopService().minimum_llm_score_percent() == -1
+
+
+@pytest.mark.parametrize("status", [
+    JobStatus.ANALYZED, JobStatus.READY_FOR_FORM_SUBMISSION, JobStatus.SENT,
+])
+def test_ai_score_range_filters_both_limits_before_pagination(isolated_db, status) -> None:
+    ids = [_job(external_id=f"score-range-{index}") for index in range(5)]
+    with session_scope() as session:
+        for job_id, score in zip(ids, [0.69, 0.70, 0.85, 0.86, 0.99], strict=True):
+            _prepare_analyzed_offer(session, job_id)
+            set_analysis(session, job_id, fit_score=score)
+            if status != JobStatus.ANALYZED:
+                create_or_get_application(session, job_id).status = status
+
+    service = DesktopService()
+    bounds = {"status": status, "min_llm_score": 0.70, "max_llm_score": 0.85}
+    page = service.list_jobs_page(**bounds, page=1, page_size=1)
+    assert page["total"] == 2 and [row.id for row in page["rows"]] == [ids[1]]
+    assert service.list_jobs(**bounds, ids_only=True) == [ids[2], ids[1]]
+    assert service.job_page_for(ids[1], **bounds, page_size=1) == 1
+    assert service.job_page_for(ids[3], **bounds, page_size=1) is None
+    assert service.list_jobs(status=status, min_llm_score=0.85, max_llm_score=0.85, ids_only=True) == [ids[2]]
+    assert service.list_jobs(status=status, max_llm_score=0.70, ids_only=True) == [ids[1], ids[0]]
+
+
+def test_ai_score_range_preference_reads_legacy_minimum_and_persists_both_bounds(isolated_db) -> None:
+    with session_scope() as session:
+        session.add(AppSetting(key="minimum_llm_score_percent", value="73"))
+    service = DesktopService()
+    assert service.llm_score_range_percent() == (73, 100)
+    service.set_llm_score_range_percent(57, 84)
+    assert DesktopService().llm_score_range_percent() == (57, 84)
+    with pytest.raises(ValueError):
+        service.set_llm_score_range_percent(85, 70)
+    assert DesktopService().llm_score_range_percent() == (57, 84)
+    service.set_llm_score_range_percent(-1, 100)
+    assert DesktopService().llm_score_range_percent() == (-1, 100)
 
 
 def test_ready_offer_pages_follow_persisted_ai_score(isolated_db) -> None:

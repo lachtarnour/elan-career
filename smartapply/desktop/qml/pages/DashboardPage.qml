@@ -118,7 +118,7 @@ Item {
 
             SectionTitle {
                 objectName: "dashboardDailyTitle"
-                title: "Envois par jour"
+                title: "Envois par jour · 30 derniers jours"
             }
             Item {
                 id: dailyProgress
@@ -126,15 +126,7 @@ Item {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 236
                 property var chartPoints: AppBridge.dashboard.sent_by_day || []
-
-                function chartMax() {
-                    var maximum = 1
-                    var points = chartPoints || []
-                    for (var i = 0; i < points.length; ++i)
-                        maximum = Math.max(maximum, Number(points[i].count || 0))
-                    var step = maximum <= 20 ? 5 : maximum <= 100 ? 25 : 50
-                    return Math.ceil(maximum / step) * step
-                }
+                readonly property int chartMaximum: 50
 
                 onChartPointsChanged: plot.requestPaint()
                 onWidthChanged: plot.requestPaint()
@@ -147,19 +139,35 @@ Item {
                     Canvas {
                         id: plot
                         anchors.fill: parent
+                        readonly property int leftMargin: 34
+                        readonly property int rightMargin: 16
+                        readonly property real plotWidth: Math.max(1, width - leftMargin - rightMargin)
+                        readonly property int hoveredDayIndex: {
+                            var offset = dayHover.point.position.x - leftMargin
+                            if (!dayHover.hovered || offset < 0 || offset > plotWidth)
+                                return -1
+                            return Math.round(offset / plotWidth * (dailyProgress.chartPoints.length - 1))
+                        }
+                        readonly property var hoveredDay: dailyProgress.chartPoints[hoveredDayIndex]
+
+                        HoverHandler { id: dayHover }
+                        ToolTip.visible: !!plot.hoveredDay
+                        ToolTip.text: plot.hoveredDay
+                            ? plot.hoveredDay.label + " · " + plot.hoveredDay.count
+                                + (plot.hoveredDay.count > 1 ? " envois" : " envoi")
+                            : ""
 
                         onPaint: {
                             var ctx = getContext("2d")
                             ctx.clearRect(0, 0, width, height)
 
                             var points = dailyProgress.chartPoints || []
-                            var left = 34
-                            var right = 14
+                            var left = leftMargin
+                            var right = rightMargin
                             var top = 17
                             var bottom = 29
-                            var plotWidth = Math.max(1, width - left - right)
                             var plotHeight = Math.max(1, height - top - bottom)
-                            var maximum = dailyProgress.chartMax()
+                            var maximum = dailyProgress.chartMaximum
                             var visibleCount = points.length
                             var hasData = false
                             for (var dataIndex = 0; dataIndex < points.length; ++dataIndex) {
@@ -201,10 +209,25 @@ Item {
                                 ctx.stroke()
                             }
 
+                            var goalY = top + plotHeight * (1 - root.dailyGoal / maximum)
+                            ctx.save()
+                            ctx.lineWidth = 0.75
+                            ctx.lineCap = "butt"
+                            ctx.strokeStyle = Qt.rgba(0.73, 0.68, 1, 0.5)
+                            ctx.setLineDash([3, 4])
+                            ctx.beginPath()
+                            ctx.moveTo(left, goalY)
+                            ctx.lineTo(width - right, goalY)
+                            ctx.stroke()
+                            ctx.setLineDash([])
+                            ctx.fillStyle = Qt.rgba(0.73, 0.68, 1, 0.8)
+                            ctx.fillText(String(root.dailyGoal), left - 9, goalY + 3)
+                            ctx.restore()
+
                             if (points.length > 0 && hasData) {
                                 var coordinates = []
                                 for (var i = 0; i < points.length; ++i) {
-                                    var value = Math.max(0, Number(points[i].count || 0))
+                                    var value = Math.min(maximum, Math.max(0, Number(points[i].count || 0)))
                                     var x = points.length === 1
                                         ? left + plotWidth / 2
                                         : left + plotWidth * i / (points.length - 1)
@@ -254,11 +277,11 @@ Item {
 
                                 ctx.fillStyle = Qt.rgba(0.69, 0.66, 0.75, 0.72)
                                 ctx.textAlign = "center"
-                                var labelStep = points.length > 10 ? 3 : 2
-                                for (var labelIndex = 0; labelIndex < points.length; labelIndex += labelStep)
+                                var intervals = Math.max(1, Math.min(5, Math.floor(plotWidth / 48), visibleCount - 1))
+                                for (var tick = 0; tick <= intervals; ++tick) {
+                                    var labelIndex = Math.round(tick * (visibleCount - 1) / intervals)
                                     ctx.fillText(points[labelIndex].label, coordinates[labelIndex].x, height - 5)
-                                if (points.length > 1 && (points.length - 1) % labelStep !== 0)
-                                    ctx.fillText(points[points.length - 1].label, coordinates[points.length - 1].x, height - 5)
+                                }
                             }
                         }
                     }

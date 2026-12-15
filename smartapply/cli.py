@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import json
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 
 import click
+from sqlalchemy.exc import SQLAlchemyError
 
+from smartapply.concurrency import project_catalog_publication
 from smartapply.config import get_settings
+from smartapply.cv.project_selection import MissingProfileProjectsError
 from smartapply.database import init_db as _init_db
 from smartapply.database import session_scope
 from smartapply.database.repository import (
@@ -22,6 +26,7 @@ from smartapply.jobsearch import (
     STATUS_LABELS,
     next_action_for,
 )
+from smartapply.jobsearch.status import READY_APPLICATION_STATUSES
 from smartapply.logging_setup import setup_logging
 from smartapply.scrapers import SERPAPI_DATE_POSTED_OPTIONS
 
@@ -150,15 +155,21 @@ def sync_profile_command(
     databases and generated documents are never copied.
     """
     from smartapply.config import RUNTIME_DIR
-    from smartapply.profile.sync import sync_profile
+    from smartapply.profile.sync import keep_ready_application_projects, sync_profile
 
     app_profile = app_profile if app_profile is not None else RUNTIME_DIR / "profile"
     source, destination = (
         (project_profile, app_profile) if direction == "to-app" else (app_profile, project_profile)
     )
     try:
-        result = sync_profile(source, destination, dry_run=dry_run)
-    except (OSError, ValueError) as exc:
+        active = destination.expanduser().resolve() == get_settings().profile_dir.expanduser().resolve()
+        guard = project_catalog_publication() if active and not dry_run else nullcontext()
+        with guard:
+            result = sync_profile(
+                source, destination, dry_run=dry_run,
+                validate_projects=keep_ready_application_projects if active else None,
+            )
+    except (OSError, ValueError, SQLAlchemyError) as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(f"Source: {result.source}")
     click.echo(f"Destination: {result.destination}")
@@ -390,23 +401,28 @@ def update_application_command(
     """Update application follow-up status, notes, and submission state."""
     if status is None and notes is None and not form_submitted:
         raise click.UsageError("Provide --status, --notes and/or --form-submitted.")
-    with session_scope() as s:
-        app = update_application_tracking(
-            s,
-            application_id,
-            status=status,
-            notes=notes,
-            form_submitted=form_submitted,
-        )
-        row = {
-            "id": app.id,
-            "job_id": app.job_id,
-            "status": app.status,
-            "status_label": STATUS_LABELS.get(app.status, app.status),
-            "form_submitted_at": app.form_submitted_at,
-            "next_action": next_action_for(app.status, app.updated_at),
-            "notes": app.notes,
-        }
+    becoming_ready = status in READY_APPLICATION_STATUSES and not form_submitted
+    guard = project_catalog_publication() if becoming_ready else nullcontext()
+    try:
+        with guard, session_scope() as s:
+            app = update_application_tracking(
+                s,
+                application_id,
+                status=status,
+                notes=notes,
+                form_submitted=form_submitted,
+            )
+            row = {
+                "id": app.id,
+                "job_id": app.job_id,
+                "status": app.status,
+                "status_label": STATUS_LABELS.get(app.status, app.status),
+                "form_submitted_at": app.form_submitted_at,
+                "next_action": next_action_for(app.status, app.updated_at),
+                "notes": app.notes,
+            }
+    except MissingProfileProjectsError as exc:
+        raise click.ClickException(str(exc)) from exc
     click.echo(json.dumps(row, indent=2, default=str))
 
 

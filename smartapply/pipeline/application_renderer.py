@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from smartapply.config import get_settings
 from smartapply.cv import CvDocxRenderer, HtmlApplicationRenderer
+from smartapply.cv.html_renderer import pdf_page_count
 from smartapply.cv.role_contracts import offer_anchored_categories
 from smartapply.cv.skill_display import compact_sparse_secondary_categories
 from smartapply.database.repository import delete_document, upsert_document
@@ -117,6 +118,9 @@ class ApplicationDocumentRenderer:
             )
             report.cv_pdf_path = str(cv_pdf_path)
             report.letter_pdf_path = str(letter_pdf_path)
+            cv_pages = pdf_page_count(cv_pdf_path)
+            if cv_pages > 1:
+                report.validation_warnings.append(f"cv_pdf_pages:{cv_pages}")
         except Exception as exc:
             cv_pdf_path.unlink(missing_ok=True)
             letter_pdf_path.unlink(missing_ok=True)

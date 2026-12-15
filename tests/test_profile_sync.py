@@ -216,3 +216,65 @@ def test_cli_direction_defaults_and_preview_ignore_development_profile_override(
     assert "Backup:" in reverse.output
     assert load_profile(project).identity.title == "App title"
     assert load_profile(app).identity.title == "App title"
+
+
+def test_sync_keeps_projects_referenced_by_ready_applications(profiles, tmp_path, monkeypatch):
+    from smartapply.cli import cli
+    from smartapply.config import get_settings
+    from smartapply.database import init_db, session_scope
+    from smartapply.database.models import Application, Job, JobStatus
+    from smartapply.database.session import reset_engine_cache
+
+    project, active = profiles
+    monkeypatch.setenv("PROFILE_DIR", str(active))
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'elan.db'}")
+    monkeypatch.setenv("OUTPUT_DIR", str(tmp_path / "output"))
+    monkeypatch.setenv("CACHE_DIR", str(tmp_path / "cache"))
+    get_settings.cache_clear()
+    reset_engine_cache()
+    try:
+        init_db()
+        project_id = load_profile(active).projects[-1].id
+        unrelated_id = load_profile(active).projects[-2].id
+        with session_scope() as session:
+            for index, status, selected_id in (
+                (1, JobStatus.READY_FOR_FORM_SUBMISSION, project_id),
+                (2, JobStatus.SENT, unrelated_id),
+            ):
+                job = Job(
+                    source="manual", external_id=str(index), title=f"Offer {index}",
+                    source_company="Example", description="Example offer",
+                )
+                session.add(job)
+                session.flush()
+                session.add(Application(
+                    job_id=job.id, status=status, cv_json={"selected_project_ids": [selected_id]},
+                ))
+
+        _edit_json(project / "projects.json", lambda data: data.pop())
+        original = _snapshot(active)
+        runner = CliRunner()
+        args = ["sync-profile", "--project-profile", str(project), "--app-profile", str(active)]
+        for flags in (["--dry-run"], []):
+            rejected = runner.invoke(cli, [*args, *flags])
+            assert rejected.exit_code == 1, rejected.output
+            assert project_id in rejected.output
+            assert _snapshot(active) == original
+            assert not (active / ".sync-backups").exists()
+
+        _edit_json(
+            project / "projects.json",
+            lambda data: data.__setitem__(
+                slice(None), [
+                    record for record in json.loads(original["projects.json"])
+                    if record["id"] != unrelated_id
+                ],
+            ),
+        )
+        accepted = runner.invoke(cli, args)
+        assert accepted.exit_code == 0, accepted.output
+        assert project_id in {p.id for p in load_profile(active).projects}
+        assert unrelated_id not in {p.id for p in load_profile(active).projects}
+    finally:
+        reset_engine_cache()
+        get_settings.cache_clear()

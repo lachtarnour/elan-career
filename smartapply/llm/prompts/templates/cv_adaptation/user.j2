@@ -42,17 +42,17 @@ Don't:
 
 Produce JSON conforming to CVSelection: selected_project_ids, selected_certificate_ids, project_selection_reasons, cv_title, skills_profile_id, selected_skills, skills_order, warnings. Do not return experiences, experience IDs or rewritten bullets. Use experience evidence only as context for generated fields.
 
-Certificate output rule: select 0 to 2 distinct IDs from the certificate catalogue in display order. Include a certificate only when it strengthens this application; return [] when none is relevant. Never invent a certificate.
+Certificate output rule: select 0 to 3 distinct IDs from the certificate catalogue in display order. Include a certificate only when it strengthens this application; return [] when none is relevant. Never invent a certificate.
 
 Project output rule:
-- Decide selected_project_ids first. Select 3 or 4 unique projects. Include a fourth when it adds distinct evidence for an offer requirement.
+- Decide selected_project_ids first. Select exactly 3 unique projects in order of relevance.
 - Choose the strongest direct matches first, then primary projects with the best documented transferable strengths to reach 3. Explain transferable relevance honestly without inventing direct domain experience.
 - Admit at most one specialized project only for an explicit activation condition and distinct evidence. Never relax this requirement to reach 3 and never select disabled projects.
 - Return project_selection_reasons with one entry per selected id: {"project_id": "...", "reason": "...", "offer_evidence": "exact excerpt from Main tasks, Required skills or Full job description", "complementary_value": "..."}.
 - Include a nonempty complementary_value for a specialized project; explain why its evidence adds value beyond the other selected projects. Primary projects selected for transferable strengths also require an exact offer excerpt and an honest explanation of the connection.
 - Do not use generic keyword overlap as a reason to activate a specialized project. Keep selection reasons internal; do not include them in the CV text.
 - Do not invent projects or project claims; every selected id must come from the provided profile projects.
-- If fewer than 3 projects can be selected under these rules, report the limitation in warnings instead of fabricating evidence or duplicating IDs. The application will reject an incomplete selection.
+- If fewer than 3 projects can be selected under these rules, report the limitation in warnings instead of fabricating evidence or duplicating IDs.
 - When naming a project in text, use the display name after "::" exactly; never derive a display name from the internal project id.
 
 Skills output rule:

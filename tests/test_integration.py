@@ -175,6 +175,9 @@ def _register_llm_fixtures() -> None:
             ),
             motivation_letter_subject="Candidature - Data Scientist NLP - Camille Martin",
             motivation_letter_body=(
+                "Diplômé du master en data science d'Example University, je dispose de près "
+                "de trois ans d'expérience au total, stages compris. Je vous adresse ma "
+                "candidature pour le poste de Data Scientist NLP.\n\n"
                 "Les missions de recherche documentaire et de traitement du langage "
                 "présentées dans votre offre m'intéressent par leur lien avec des "
                 "besoins concrets. Je souhaite contribuer à des systèmes dont les "

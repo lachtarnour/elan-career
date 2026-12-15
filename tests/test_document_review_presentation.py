@@ -79,20 +79,24 @@ def test_screenshot_diagnostics_are_deduplicated(
     assert all(point["label"] and point["detail"] for point in result["points"])
 
 
-def test_final_document_word_count_wins_over_rejected_revision() -> None:
+@pytest.mark.parametrize("words, limit_shown", [(242, False), (282, True)])
+def test_final_document_word_count_wins_over_rejected_revision(
+    words: int, limit_shown: bool
+) -> None:
     messages = [
-        "validation_error:text_review_invalid_correction:letter_too_long:241",
-        "validation_error:text_review_structural_error:letter_too_long:242",
-        "validation_error:letter_too_long:242",
-        "letter_too_long:242",
+        f"validation_error:text_review_invalid_correction:letter_too_long:{words - 1}",
+        f"validation_error:text_review_structural_error:letter_too_long:{words}",
+        f"validation_error:letter_too_long:{words}",
+        f"letter_too_long:{words}",
     ]
 
     result = present_document_review(messages)
 
     assert _keys(messages) == ["letter_length", "review_status"]
-    assert "242 mots" in result["points"][0]["detail"]
-    assert "241" not in result["points"][0]["detail"]
-    assert str(MotivationLetterValidator.__init__.__defaults__[1]) in result["points"][0]["detail"]
+    detail = result["points"][0]["detail"]
+    assert f"{words} mots" in detail
+    assert str(words - 1) not in detail
+    assert (str(MotivationLetterValidator.__init__.__defaults__[1]) in detail) is limit_shown
 
 
 @pytest.mark.parametrize(
@@ -206,6 +210,19 @@ def test_summary_character_and_line_limits_are_both_visible() -> None:
     assert "ligne" in copy
     assert "560" in copy
     assert "6" in copy
+
+
+def test_pdf_page_count_is_a_single_point_next_to_title_warning() -> None:
+    points = present_document_review([
+        "cv_title_not_offer_anchored",
+        "cv_pdf_pages:2",
+        "validation_error:cv_pdf_pages:2",
+    ])["points"]
+
+    assert {point["key"] for point in points} == {"cv_title_alignment", "cv_pdf_pages"}
+    warning, = [point for point in points if point["key"] == "cv_pdf_pages"]
+    assert warning["label"] == "Pagination du CV à vérifier"
+    assert "2 pages" in warning["detail"]
 
 
 def test_distinct_known_validation_errors_keep_specific_points() -> None:

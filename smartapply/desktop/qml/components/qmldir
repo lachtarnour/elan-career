@@ -17,6 +17,7 @@ Pill 1.0 Pill.qml
 RailItem 1.0 RailItem.qml
 SectionTitle 1.0 SectionTitle.qml
 SelectionBox 1.0 SelectionBox.qml
+OfferSelectionBar 1.0 OfferSelectionBar.qml
 SortHeader 1.0 SortHeader.qml
 Surface 1.0 Surface.qml
 LlmCallSettings 1.0 LlmCallSettings.qml

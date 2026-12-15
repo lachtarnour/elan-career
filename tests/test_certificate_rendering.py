@@ -9,7 +9,7 @@ from bs4 import BeautifulSoup
 
 from smartapply.cv import CvDocxRenderer, HtmlApplicationRenderer
 from smartapply.llm import AdaptedCV
-from smartapply.profile import get_profile
+from smartapply.profile import Certificate, get_profile
 
 
 def _cv(selected_ids: list[str] | None) -> AdaptedCV:
@@ -24,9 +24,20 @@ def _cv(selected_ids: list[str] | None) -> AdaptedCV:
     )
 
 
-@pytest.mark.parametrize("count", [0, 1, 2])
+@pytest.mark.parametrize("count", [0, 1, 2, 3])
 def test_html_and_docx_show_only_selected_certificates(count):
-    profile = get_profile()
+    profile = get_profile().model_copy(update={
+        "certificates": [
+            Certificate(
+                id=f"cert_{index}",
+                name=f"Course {index}",
+                issuer="Academy",
+                description=f"Course description {index}.",
+                url=f"https://example.com/certificates/{index}" if index != 2 else None,
+            )
+            for index in range(1, 5)
+        ],
+    })
     chosen = list(reversed(profile.certificates))[:count]
     cv = _cv([certificate.id for certificate in chosen])
 
@@ -38,18 +49,28 @@ def test_html_and_docx_show_only_selected_certificates(count):
     assert (section is not None) == bool(chosen)
     assert ("Certificates" in paragraphs) == bool(chosen)
     if section is not None:
-        assert [row.strong.get_text(strip=True) for row in section.select("p")] == [
-            certificate.name for certificate in chosen
+        rows = section.select("p")
+        assert [row.get_text(" ", strip=True) for row in rows] == [
+            " | ".join(certificate.name for certificate in chosen)
+        ]
+        assert [(link.get_text(strip=True), link["href"]) for link in section.select("a")] == [
+            (certificate.name, str(certificate.url)) for certificate in chosen if certificate.url
         ]
     certificate_lines = [
-        paragraph
-        for paragraph in paragraphs
-        if any(certificate.name in paragraph for certificate in profile.certificates)
+        paragraph for paragraph in document.paragraphs
+        if any(certificate.name in paragraph.text for certificate in profile.certificates)
     ]
-    assert certificate_lines == [
-        f"{certificate.name} ↗ — {certificate.issuer} — {certificate.description}"
-        for certificate in chosen
-    ]
+    assert len(certificate_lines) == bool(chosen)
+    if chosen:
+        line, = certificate_lines
+        assert line.text == " | ".join(
+            f"{certificate.name}{' ↗' if certificate.url else ''}" for certificate in chosen
+        )
+        assert [(link.text, link.url) for link in line.hyperlinks] == [
+            (f"{certificate.name} ↗", str(certificate.url))
+            for certificate in chosen if certificate.url
+        ]
+        assert all(run.underline is False for link in line.hyperlinks for run in link.runs)
 
 
 def test_zero_certificates_are_absent_from_pdf_source(monkeypatch, tmp_path: Path):
@@ -79,9 +100,9 @@ def test_legacy_cv_without_selection_keeps_existing_certificates():
     assert restored.selected_certificate_ids is None
     html = HtmlApplicationRenderer(profile).render_cv_html(restored)
     assert [
-        row.strong.get_text(strip=True)
+        row.get_text(" ", strip=True)
         for row in BeautifulSoup(html, "html.parser").select("section.certificates p")
-    ] == [certificate.name for certificate in profile.certificates]
+    ] == [" | ".join(certificate.name for certificate in profile.certificates)]
     paragraphs = [
         paragraph.text for paragraph in CvDocxRenderer(profile).render(restored).paragraphs
     ]

@@ -11,12 +11,13 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import Counter
+from collections.abc import Iterable
 
 from smartapply.llm.schemas import CVSelection, JobAnalysis
 from smartapply.profile import Profile
 
 MIN_PROJECTS = 3
-MAX_PROJECTS = 4
+MAX_PROJECTS = 3
 MAX_SPECIALIZED_PROJECTS = 1
 
 # Only glyph variants, never dashes/minus signs or punctuation deletion.
@@ -46,6 +47,21 @@ def selectable_project_capacity(profile: Profile) -> int:
         for p in profile.projects
     )
     return primary + min(specialized, MAX_SPECIALIZED_PROJECTS)
+
+
+class MissingProfileProjectsError(RuntimeError):
+    def __init__(self, missing: set[str]):
+        super().__init__(
+            "Le dossier ne peut pas passer à « Prête ». "
+            f"Projets absents du profil ({', '.join(sorted(missing))})."
+        )
+
+
+def require_profile_projects(selected_ids: Iterable[str], profile: Profile) -> None:
+    """Prevent publication of a CV whose selected projects cannot be rendered."""
+    missing = set(selected_ids) - {project.id for project in profile.projects}
+    if missing:
+        raise MissingProfileProjectsError(missing)
 
 
 def project_policy_errors(selected_ids: list[str], profile: Profile) -> list[str]:

@@ -189,13 +189,13 @@ dépendre des modifications de notes. Pour les anciens dossiers sans ce champ,
 la date de création des documents sert de repère historique. L’envoi utilise
 `applications.form_submitted_at` ; une date inconnue reste « — ».
 
-Dans « Analysée », un curseur fin « IA min. » règle le seuil de 0 à 100 %, par
-pas de 1 %. Le petit bouton de remise à zéro affiche « Aucun », qui conserve
-aussi les offres sans score IA ; 0 % exige un score renseigné. Le seuil est
-appliqué avant le tri, la pagination et la sélection de tous les résultats. Il
-reste actif pendant les recherches, les tris, les actualisations et les
-changements de vue, jusqu’à la remise à zéro.
-La préférence est aussi restaurée au prochain lancement de l’application.
+Dans « Analysée », « Prête » et « Envoyée », le curseur « Score IA » règle un
+minimum et un maximum de 0 à 100 %, par pas de 1 %. Les deux bornes sont incluses
+et s’appliquent aux scores actuels avant le tri, la pagination et la sélection de
+tous les résultats. Les évaluations historiques restent visibles pour
+réévaluation. La remise à zéro affiche « Aucun » et rétablit la liste sans
+filtre de score. La plage est conservée pendant la navigation et restaurée au
+prochain lancement de l’application.
 
 Compléter les contrôles automatiques par une recette de l’application macOS empaquetée :
 rendu Metal/Retina, plein écran natif, lecteurs d’écran, signature/notarisation,

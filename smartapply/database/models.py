@@ -89,6 +89,15 @@ class Company(Base):
     )
 
 
+class ApplicationEmployer(Base):
+    """Employer identity used by application history."""
+
+    __tablename__ = "application_employers"
+
+    name_key: Mapped[str] = mapped_column(String(500), primary_key=True)
+    name: Mapped[str] = mapped_column(String(500))
+
+
 class Job(Base):
     __tablename__ = "jobs"
     __table_args__ = (
@@ -100,6 +109,8 @@ class Job(Base):
     external_id: Mapped[str] = mapped_column(String(255), unique=True, index=True)
     title: Mapped[str] = mapped_column(String(500))
     source_company: Mapped[str] = mapped_column(String(255))
+    # Employer verified from this listing when the published label is ambiguous.
+    verified_employer_name: Mapped[str | None] = mapped_column(String(500))
     location: Mapped[str | None] = mapped_column(String(255), nullable=True)
     contract_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
     remote_policy: Mapped[str | None] = mapped_column(String(50), nullable=True)
@@ -232,6 +243,23 @@ class Application(Base):
     documents: Mapped[list[GeneratedDocument]] = relationship(
         back_populates="application", cascade="all, delete-orphan"
     )
+
+
+class CompanyApplicationSend(Base):
+    """One recorded submission per dossier, including archived dossiers."""
+
+    __tablename__ = "company_application_sends"
+    __table_args__ = (
+        Index("ix_company_application_sends_employer_date", "employer_key", "sent_at"),
+    )
+
+    application_id: Mapped[int] = mapped_column(
+        ForeignKey("applications.id", ondelete="CASCADE"), primary_key=True
+    )
+    employer_key: Mapped[str | None] = mapped_column(
+        ForeignKey("application_employers.name_key")
+    )
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class GeneratedDocument(Base):

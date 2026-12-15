@@ -71,16 +71,31 @@ def update_application_tracking(
     if app is None:
         raise ValueError(f"Application {application_id} not found")
 
+    if status in {JobStatus.READY_FOR_FORM_SUBMISSION, JobStatus.QUALITY_REJECTED} and not form_submitted:
+        from smartapply.cv.project_selection import require_profile_projects
+        from smartapply.profile import get_profile
+
+        require_profile_projects((app.cv_json or {}).get("selected_project_ids", []), get_profile())
+
     job = app.job
+    previous_status = app.status
     if status is not None:
         app.status = status
     if notes is not None:
         app.notes = notes
 
-    now = datetime.now(timezone.utc)
     if form_submitted:
-        app.form_submitted_at = now
         app.status = JobStatus.SENT
+
+    if form_submitted or status in {JobStatus.SENT, JobStatus.INTERVIEW}:
+        from smartapply.database.repository.company_sends import record_application_send
+
+        if app.form_submitted_at is None:
+            app.form_submitted_at = (
+                app.updated_at if previous_status in {JobStatus.SENT, JobStatus.INTERVIEW}
+                else datetime.now(timezone.utc)
+            )
+        record_application_send(session, app, app.form_submitted_at)
 
     if job is not None and (status is not None or form_submitted):
         # Keep a shortlist marker only while the offer is waiting for dossier

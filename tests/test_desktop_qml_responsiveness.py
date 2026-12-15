@@ -37,11 +37,12 @@ class Bridge(QObject):
     shutdownRequestedChanged = Signal()
     shutdownReadyChanged = Signal()
     jobsChanged = Signal()
-    minimumScoreChanged = Signal()
+    llmScoreRangePercentChanged = Signal()
     allMatchingJobsReady = Signal("QVariantList")
     duplicatePendingOnlyChanged = Signal()
     duplicateResolutionFinished = Signal(int, bool)
     offersDeleted = Signal("QVariantList", "QVariantList")
+    offersArchived = Signal("QVariantList")
     loadingChanged = Signal()
     toastRequested = Signal(str, str, str)
     navigationRequested = Signal(str, int)
@@ -65,6 +66,8 @@ class Bridge(QObject):
     def __init__(self):
         super().__init__()
         self.job = offer(42, 7)
+        self.offer_archives = []
+        self.offer_deletions = []
         self.protected = [99]
         self.busy_id_reads = 0
         self.closing = self.ready = False
@@ -85,6 +88,7 @@ class Bridge(QObject):
         self.duplicate_decisions = []
         self.rows = [offer(42, 7), offer(43, 8)]
         self.min_score = -1
+        self.max_score = 100
         self.matching_rows = self.rows
         self.page_index = 0
         self.total = len(self.rows)
@@ -134,7 +138,8 @@ class Bridge(QObject):
     shutdownRequested = Property(bool, lambda self: self.closing, notify=shutdownRequestedChanged)
     shutdownReady = Property(bool, lambda self: self.ready, notify=shutdownReadyChanged)
     jobs = Property("QVariantList", lambda self: self.rows, notify=jobsChanged)
-    minimumLlmScorePercent = Property(int, lambda self: self.min_score, notify=minimumScoreChanged)
+    llmScoreRangePercent = Property("QVariantList", lambda self: [self.min_score, self.max_score],
+                                    notify=llmScoreRangePercentChanged)
     jobsPage = Property(int, lambda self: self.page_index, notify=jobsChanged)
     jobsTotal = Property(int, lambda self: self.total, notify=jobsChanged)
     jobsPageSize = Property(int, lambda self: 2, constant=True)
@@ -157,6 +162,7 @@ class Bridge(QObject):
     searchLabel = Property(str, lambda self: self.search_label, notify=busyChanged)
     busyLabel = Property(str, lambda self: "Processing A", constant=True)
     jobsLoading = Property(bool, lambda self: self.list_loading, notify=loadingChanged)
+    offerSelectionMutating = Property(bool, lambda self: False, constant=True)
     jobDetailLoading = Property(bool, lambda self: self.detail_loading, notify=loadingChanged)
     analysisTopK = Property(int, lambda self: 5, constant=True)
     shortlistTopK = Property(int, lambda self: 5, constant=True)
@@ -270,6 +276,14 @@ class Bridge(QObject):
         self.analysis_archiving = True
         self.analysisArchivingChanged.emit()
 
+    @Slot("QVariantList", str)
+    def archiveSelectedOffers(self, job_ids, status):
+        self.offer_archives.append((job_ids, status))
+
+    @Slot("QVariantList", str)
+    def deleteSelectedOffers(self, job_ids, status):
+        self.offer_deletions.append((job_ids, status))
+
     @Slot()
     def refreshAnalysisWorkspace(self):
         self.analysis_refreshes += 1
@@ -333,10 +347,10 @@ class Bridge(QObject):
     def loadJobs(self, *args):
         self.queries.append(args)
 
-    @Slot(int)
-    def setMinimumLlmScorePercent(self, value):
-        self.min_score = value
-        self.minimumScoreChanged.emit()
+    @Slot(int, int)
+    def setLlmScoreRangePercent(self, minimum, maximum):
+        self.min_score, self.max_score = minimum, maximum
+        self.llmScoreRangePercentChanged.emit()
 
     @Slot()
     def selectAllMatchingJobs(self):
@@ -635,34 +649,53 @@ if os.environ.get("ELAN_SEARCH_SCREENSHOT"):
     app.processEvents()
     window.grabWindow().save(os.environ["ELAN_SEARCH_SCREENSHOT"])
 """,
-    "minimum_ai_score_slider_persists_until_none": r"""
-slider = page.findChild(QQuickItem, "offerMinimumLlmScoreSlider")
-clear = page.findChild(QQuickItem, "offerMinimumLlmScoreClear")
+    "ai_score_range_slider_filters_and_resets_both_bounds": r"""
+from PySide6.QtTest import QTest
+
+host = QQuickWindow()
+host.resize(1400, 850)
+page.setParentItem(host.contentItem())
+host.show()
+slider = page.findChild(QQuickItem, "offerLlmScoreRangeSlider")
+clear = page.findChild(QQuickItem, "offerLlmScoreRangeClear")
 assert slider and slider.property("visible")
 assert slider.property("from") == 0 and slider.property("to") == 100
-assert slider.property("stepSize") == 1 and slider.property("value") == 0
+assert slider.property("stepSize") == 1
 assert slider.property("background").height() == 3
 assert not clear.property("visible")
-invoke(page, "setMinLlmScorePercent", 70)
+minimum = slider.findChild(QQuickItem, "offerLlmScoreMinimumHandle")
+maximum = slider.findChild(QQuickItem, "offerLlmScoreMaximumHandle")
+assert minimum and maximum
 app.processEvents()
-assert bridge.min_score == 70 and slider.property("value") == 70
+def move_handle(handle, delta):
+    position = handle.mapToScene(QPointF(handle.width() / 2, handle.height() / 2)).toPoint()
+    target = position + QPointF(delta, 0).toPoint()
+    QTest.mousePress(host, Qt.LeftButton, Qt.NoModifier, position)
+    QTest.mouseMove(host, target)
+    QTest.mouseRelease(host, Qt.LeftButton, Qt.NoModifier, target)
+move_handle(minimum, 110)
+assert 0 < bridge.min_score < 100 and bridge.max_score == 100
+move_handle(maximum, -32)
+assert 0 < bridge.min_score < bridge.max_score < 100
+assert minimum.x() < maximum.x()
+chosen = (bridge.min_score, bridge.max_score)
 assert clear.property("visible")
 assert bridge.queries[-1] == ("", "analyzed", "llm_score", False, "", 0)
 invoke(page, "sortBy", "operation_date")
-assert bridge.min_score == 70 and slider.property("value") == 70
+assert (bridge.min_score, bridge.max_score) == chosen
 for status in ("ready_for_form_submission", "sent"):
     page.setProperty("requestedFilter", status)
     invoke(page, "refreshOffers", 0)
-    assert slider.property("visible") and slider.property("value") == 70
+    assert slider.property("visible") and (bridge.min_score, bridge.max_score) == chosen
 page.setProperty("requestedFilter", "archived")
 invoke(page, "refreshOffers", 0)
-assert not slider.property("visible") and bridge.min_score == 70
+assert not slider.property("visible") and (bridge.min_score, bridge.max_score) == chosen
 page.setProperty("requestedFilter", "analyzed")
 invoke(page, "refreshOffers", 0)
-assert slider.property("visible") and slider.property("value") == 70
+assert slider.property("visible") and (bridge.min_score, bridge.max_score) == chosen
 invoke(clear, "clicked")
 app.processEvents()
-assert bridge.min_score == -1 and slider.property("value") == 0
+assert (bridge.min_score, bridge.max_score) == (-1, 100)
 assert not clear.property("visible")
 """,
     "lifecycle_dates_follow_the_filter_and_keep_columns_aligned": r"""
@@ -683,6 +716,7 @@ bridge.rows = [{**row, "operation_date": "03/10/2026"}
 bridge.jobsChanged.emit()
 date_header = page.findChild(QQuickItem, "offerLifecycleDateHeader")
 ia_header = page.findChild(QQuickItem, "offerIaHeader")
+sends_header = page.findChild(QQuickItem, "offerCompanySendsHeader")
 wait_until(lambda: visual_item(page, "offerLifecycleDate-42") is not None)
 assert date_header and visual_item(page, "offerLifecycleDate-42")
 for status, value in [
@@ -690,12 +724,18 @@ for status, value in [
     ("ready_for_form_submission", "06/10/2026"),
     ("sent", "07/10/2026"),
 ]:
-    bridge.rows = [{**row, "operation_date": value} for row in bridge.rows]
+    bridge.rows = [{**row, "operation_date": value, "company_sends_two_months": 0}
+                   for row in bridge.rows]
     bridge.jobsChanged.emit()
     page.setProperty("filterStatus", status)
     page.setProperty("sortKey", "llm_score")
     app.processEvents()
     date_cell = visual_item(page, "offerLifecycleDate-42")
+    sends_cell = visual_item(page, "offerCompanySends-42")
+    assert sends_header and sends_cell
+    shows_sends = status != "sent"
+    assert sends_header.isVisible() == sends_cell.isVisible() == shows_sends
+    assert sends_cell.property("text") == "0"
     assert date_cell is not None
     assert date_header.property("visible") and date_cell.property("visible"), (
         status, page.property("filterStatus"),
@@ -710,6 +750,10 @@ for status, value in [
         assert date_header.x() >= ia_header.x() + ia_header.width()
         assert date_header.x() + date_header.width() <= date_header.parentItem().width() + 1
         assert abs(date_header.x() - date_cell.x()) <= 1
+        if shows_sends:
+            assert abs(sends_header.x() - sends_cell.x()) <= 1
+            assert sends_header.x() >= ia_header.x() + ia_header.width()
+            assert sends_header.x() + sends_header.width() <= date_header.x()
         assert visual_item(page, "offerTitle-42").width() > 0
     assert QMetaObject.invokeMethod(date_header, "clicked", Qt.DirectConnection)
     assert page.property("sortKey") == "operation_date" and page.property("sortAscending") is False
@@ -1358,6 +1402,10 @@ for status in ("analyzed", "ready_for_form_submission", "archived", "sent"):
     app.processEvents()
     current = [(position(item).x(), position(item).y(), item.width(), item.height())
         for item in (regular_toolbar, regular_filter, regular_table, regular_divider, regular_company, regular_search)]
+    if status in ("analyzed", "ready_for_form_submission"):
+        # The extra column shares horizontal space with the company column.
+        assert 0 < current[4][2] < regular_layout[4][2]
+        current[4] = (*current[4][:2], regular_layout[4][2], current[4][3])
     assert current == regular_layout, (status, current, regular_layout)
     tools_at_right(regular_toolbar, regular_search, regular_refresh)
     assert shortlist.property("visible") == (status == "analyzed")
@@ -1393,7 +1441,7 @@ for width in (1100, 1400, 1800):
     page.setProperty("filterStatus", "analyzed")
     app.processEvents()
     tools_at_right(regular_toolbar, regular_search, regular_refresh)
-    slider = page.findChild(QQuickItem, "offerMinimumLlmScoreSlider")
+    slider = page.findChild(QQuickItem, "offerLlmScoreRangeSlider")
     assert position(slider).x() + slider.width() < position(shortlist).x()
     assert position(slider).y() < position(regular_filter).y()
     assert abs(position(shortlist).y() - position(regular_filter).y()) <= 1
@@ -1411,6 +1459,8 @@ app.processEvents()
 assert abs(position(regular_refresh).x() - refresh_x) <= 1
 assert regular_search.property("expanded")
 assert not shortlist.property("visible")
+page.setProperty("filterStatus", "sent")
+app.processEvents()
 for regular_name, pending_name in (
     ("offerTitleHeader", "analysisTitleHeader"),
     ("offerLocationHeader", "analysisLocationHeader"),
@@ -1746,13 +1796,13 @@ assert window.findChild(QQuickItem, "shutdownRetryNotesAction").property("visibl
 """,
 }
 
-_SCENARIOS["minimum_ai_score_uses_space_above_toolbar_without_moving_buttons"] = r"""
+_SCENARIOS["ai_score_range_uses_space_above_toolbar_without_moving_buttons"] = r"""
 engine.load(QUrl.fromLocalFile(str(qml / "Main.qml")))
 window = engine.rootObjects()[0]
 invoke(window, "navigate", "jobs", 0)
 wait_until(lambda: window.findChild(QQuickItem, "jobsPage") is not None and bridge.queries)
 offers = window.findChild(QQuickItem, "jobsPage")
-slider = offers.findChild(QQuickItem, "offerMinimumLlmScoreSlider")
+slider = offers.findChild(QQuickItem, "offerLlmScoreRangeSlider")
 controls = offers.findChild(QQuickItem, "offerFilterControlsBand")
 status_filter = offers.findChild(QQuickItem, "offerStatusFilter")
 selection = offers.findChild(QQuickItem, "offerSelectionBand")
@@ -1792,6 +1842,86 @@ assert [row["id"] for row in table.property("sortedOffers").toVariant()] == [2, 
 table.setProperty("ascending", False)
 app.processEvents()
 assert [row["id"] for row in table.property("sortedOffers").toVariant()] == [1, 2]
+"""
+
+_SCENARIOS["offer_selection_actions_confirm_and_only_act_on_captured_ids"] = r"""
+host = QQuickWindow()
+host.resize(1040, 850)
+page.setParentItem(host.contentItem())
+page.setWidth(1040)
+host.show()
+bridge.protected = []
+archive_requests, deletion_requests = [], []
+for status in ("analyzed", "ready_for_form_submission"):
+    page.setProperty("filterStatus", status)
+    invoke(page, "clearSelection")
+    bridge.rows = [{**offer(i, 0), "status": status, "can_generate": status == "analyzed"}
+                   for i in (43, 44, 45)]
+    bridge.jobsChanged.emit()
+    invoke(page, "setSelected", 43, True)
+    invoke(page, "setSelected", 44, True)
+    band = page.findChild(QQuickItem, "offerSelectionBand")
+    archive = band.findChild(QQuickItem, "offerArchiveSelectionAction")
+    delete = band.findChild(QQuickItem, "offerDeleteSelectionAction")
+    confirm = page.findChild(QObject, "offerSelectionConfirm")
+    app.processEvents()
+    assert archive and archive.property("visible") and archive.property("enabled")
+    assert delete and delete.property("visible") and delete.property("enabled")
+    for button in (archive, delete):
+        corner = button.mapToItem(band, QPointF(button.width(), button.height()))
+        assert corner.x() <= band.width() and corner.y() <= band.height()
+    invoke(archive, "clicked")
+    invoke(page, "setSelected", 45, True)
+    invoke(confirm, "accept")
+    archive_requests.append(bridge.offer_archives[-1])
+    bridge.offersArchived.emit([43, 44])
+    assert page.property("selectedIds").toVariant() == [45]
+    invoke(delete, "clicked")
+    invoke(confirm, "reject")
+    assert len(bridge.offer_deletions) == len(deletion_requests)
+    invoke(delete, "clicked")
+    invoke(confirm, "accept")
+    deletion_requests.append(bridge.offer_deletions[-1])
+    bridge.offersDeleted.emit([45], [])
+    assert page.property("selectedCount") == 0
+assert archive_requests == [([43, 44], "analyzed"), ([43, 44], "ready_for_form_submission")]
+assert deletion_requests == [([45], "analyzed"), ([45], "ready_for_form_submission")]
+page.setProperty("filterStatus", "archived")
+invoke(page, "setSelected", 43, True)
+assert not archive.property("visible") and not delete.property("visible")
+"""
+
+_SCENARIOS["analysis_selection_delete_confirms_captured_ids"] = r"""
+bridge.protected = []
+bridge.analysis_workspace = {"candidates": [
+    {"id": i, "title": "AI Engineer", "company": "Example"} for i in range(1, 4)
+], "runs": []}
+analysis = load_page("AnalysisPage.qml")
+host = QQuickWindow()
+analysis.setParentItem(host.contentItem())
+host.show()
+band = analysis.findChild(QQuickItem, "analysisSelectionBar")
+archive = band.findChild(QQuickItem, "analysisArchiveSelectionAction")
+delete = band.findChild(QQuickItem, "analysisDeleteSelectionAction")
+confirm = analysis.findChild(QObject, "analysisDeleteSelectionConfirm")
+invoke(analysis, "setSelected", 1, True)
+invoke(analysis, "setSelected", 2, True)
+assert archive and archive.property("visible") and archive.property("enabled")
+assert delete and delete.property("visible") and delete.property("enabled")
+bridge.protected = [2]
+bridge.busyJobIdsChanged.emit()
+assert not delete.property("enabled")
+bridge.protected = []
+bridge.busyJobIdsChanged.emit()
+invoke(delete, "clicked")
+invoke(confirm, "reject")
+assert bridge.offer_deletions == []
+invoke(delete, "clicked")
+invoke(analysis, "setSelected", 3, True)
+invoke(confirm, "accept")
+assert bridge.offer_deletions == [([1, 2], "scraped")]
+bridge.offersDeleted.emit([1, 2], [])
+assert analysis.property("selectedIds").toVariant() == [3]
 """
 
 _SCENARIOS["analysis_archiving_confirms_exact_selection_and_protects_active_work"] = r"""
@@ -1867,6 +1997,7 @@ batch = analysis.findChild(QQuickItem, "analysisStartBatchAction")
 assert selection_bar.property("visible") and clear.property("text") == "Effacer"
 assert immediate.property("text") == "Immédiate (1)"
 assert batch.property("text") == "Batch (1)"
+delete = analysis.findChild(QQuickItem, "analysisDeleteSelectionAction")
 for width, height in [(1100, 720), (1320, 820), (1480, 920), (1800, 1000), (2524, 1000)]:
     host.resize(width, height)
     analysis.setProperty("width", width)
@@ -1880,15 +2011,18 @@ for width, height in [(1100, 720), (1320, 820), (1480, 920), (1800, 1000), (2524
         assert before.y() < after.y() - 1 or (
             abs(before.y() - after.y()) <= 1 and before.x() < after.x()
         ), (width, [(point.x(), point.y()) for point in positions])
-    for name in ("analysisStartImmediateAction", "analysisStartBatchAction"):
-        button = analysis.findChild(QQuickItem, name)
+    for button in (clear, bulk, delete, immediate, batch):
         position = button.mapToItem(selection_bar, QPointF())
         assert position.x() >= 0 and position.x() + button.width() <= selection_bar.width() + 1, (
-            width, name, position.x(), selection_bar.width(),
+            width, button.objectName(), position.x(), selection_bar.width(),
         )
         assert button.mapToItem(analysis, QPointF()).y() + button.height() <= table.mapToItem(analysis, QPointF()).y()
-    assert clear.mapToItem(selection_bar, QPointF()).x() + clear.width() <= immediate.mapToItem(selection_bar, QPointF()).x()
-    assert immediate.mapToItem(selection_bar, QPointF()).x() + immediate.width() <= batch.mapToItem(selection_bar, QPointF()).x()
+    for before, after in zip((clear, bulk, delete, immediate), (bulk, delete, immediate, batch)):
+        start = before.mapToItem(selection_bar, QPointF())
+        end = after.mapToItem(selection_bar, QPointF())
+        assert start.y() + before.height() <= end.y() or (
+            start.y() == end.y() and start.x() + before.width() <= end.x()
+        )
     assert selection_bar.mapToItem(analysis, QPointF()).y() >= toolbar.mapToItem(analysis, QPointF()).y() + toolbar.height()
     advancement = analysis.findChild(QQuickItem, "analysisToggleDetails")
     actions = analysis.findChild(QQuickItem, "analysisOfferActions")
@@ -1896,7 +2030,6 @@ for width, height in [(1100, 720), (1320, 820), (1480, 920), (1800, 1000), (2524
         assert advancement.mapToItem(actions, QPointF()).x() + advancement.width() >= actions.width() - 1
         assert advancement.mapToItem(analysis, QPointF()).x() > table.mapToItem(analysis, QPointF()).x() + table.width()
         assert advancement.mapToItem(analysis, QPointF()).y() >= table.mapToItem(analysis, QPointF()).y() + table.height()
-    assert bulk.mapToItem(analysis, QPointF()).y() >= table.mapToItem(analysis, QPointF()).y()
     assert single.mapToItem(analysis, QPointF()).x() > source.mapToItem(analysis, QPointF()).x()
 bridge.analysis_offer["status"] = "archived"
 bridge.analysisOfferChanged.emit()
@@ -2456,7 +2589,7 @@ def deny_network(*args, **kwargs):
 socket.create_connection = deny_network
 socket.socket.connect = deny_network
 
-from PySide6.QtCore import Q_ARG, QElapsedTimer, QEvent, QEventLoop, QMetaObject, QUrl, Qt
+from PySide6.QtCore import Q_ARG, QObject, QElapsedTimer, QEvent, QEventLoop, QMetaObject, QUrl, Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickItem
@@ -2570,6 +2703,17 @@ if os.environ.get("ELAN_ANALYSIS_DETAILS_SCREENSHOT"):
     QMetaObject.invokeMethod(analysis.findChild(QQuickItem, "analysisToggleDetails"), "clicked")
     app.processEvents()
     window.grabWindow().save(os.environ["ELAN_ANALYSIS_DETAILS_SCREENSHOT"])
+second_available = bridge.analysisCandidates[1]["id"]
+analysis.setProperty("selectedOffers", {str(first_available): True, str(second_available): True})
+button = analysis.findChild(QQuickItem, "analysisDeleteSelectionAction")
+dialog = analysis.findChild(QObject, "analysisDeleteSelectionConfirm")
+wait_until(lambda: button.property("enabled"))
+assert QMetaObject.invokeMethod(button, "clicked", Qt.DirectConnection)
+assert QMetaObject.invokeMethod(dialog, "accept", Qt.DirectConnection)
+wait_until(lambda: len(bridge.analysisCandidates) == 27 and not bridge.offerSelectionMutating)
+with session_scope() as session:
+    assert session.get(Job, first_available) is None
+    assert session.get(Job, second_available) is None
 bridge.requestShutdown()
 wait_until(lambda: bridge.shutdownReady)
 engine.deleteLater()

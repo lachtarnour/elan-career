@@ -90,6 +90,10 @@ OFFER_FILTER_STATUSES = (
     JobStatus.ARCHIVED,
 )
 
+SCORE_FILTER_STATUSES = frozenset({
+    JobStatus.ANALYZED, JobStatus.READY_FOR_FORM_SUBMISSION, JobStatus.SENT,
+})
+
 
 def status_label(status: str) -> str:
     """Return the concise product label for a persisted status."""

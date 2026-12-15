@@ -120,6 +120,7 @@ class Pipeline:
             validator=self.validator,
             renderer=self.renderer,
             stop_requested=stop_requested,
+            use_global_profile=profile is None,
         )
 
     # =================================================================

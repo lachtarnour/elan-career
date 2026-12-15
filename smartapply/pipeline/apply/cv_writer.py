@@ -10,6 +10,7 @@ from smartapply.company_identity import document_company_name
 from smartapply.config import get_llm_settings
 from smartapply.cv.letter_writer import OBJECTIVE_TEXT_WARNING_PREFIXES, ApplicationTextWriter
 from smartapply.cv.motivation_validator import normalize_french_elisions
+from smartapply.cv.project_selection import require_profile_projects
 from smartapply.cv.role_family import (
     classify,
     classify_title,
@@ -148,6 +149,7 @@ class CvWriterMixin:
             job_id=job.id,
             refresh_cache=refresh_cache,
         )
+        require_profile_projects(assembled.selected_project_ids, self.profile)
         assembled = self._validate_with_auto_fix(assembled, report)
         context = dict(
             job_title=job.title,

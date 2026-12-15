@@ -15,7 +15,7 @@ from smartapply.cv.role_contracts import apply_contract
 from smartapply.cv.validator import CvValidator
 from smartapply.llm import CVPersonalization, CVSelection, JobAnalysis, MockLLMProvider
 from smartapply.llm.openai_provider import _to_strict_schema
-from smartapply.profile import Project, get_profile
+from smartapply.profile import Certificate, Project, get_profile
 from tests.llm_config_helpers import isolated_catalogue
 
 
@@ -81,10 +81,9 @@ def draft(ids):
     [
         ["main1", "main2", "main3"],
         ["main3", "main1", "special1"],
-        ["main1", "main2", "main3", "special1"],
     ],
 )
-def test_valid_policy_accepts_three_or_four_distinct_allowed_projects(inputs, ids):
+def test_valid_policy_accepts_three_distinct_allowed_projects(inputs, ids):
     assert validate_project_selection(draft(ids), *inputs) == []
 
 
@@ -114,7 +113,7 @@ def test_duplicate_does_not_count_toward_minimum(inputs):
         (["off"], "disabled_project_id"),
         (["main1", "main1"], "duplicate_project_id"),
         (["special1", "special2"], "too_many_specialized_projects"),
-        (["main1", "main2", "main3", "special1", "special2"], "too_many_projects:max=4"),
+        (["main1", "main2", "main3", "special1"], "too_many_projects:max=3"),
     ],
 )
 def test_invalid_policy_is_reported_without_mutating_response(inputs, ids, error):
@@ -415,9 +414,13 @@ def test_normal_generation_uses_one_call_and_preserves_reasons_in_snapshot(input
     assert type(cv).model_validate_json(cv.model_dump_json()) == cv
 
 
-@pytest.mark.parametrize("count", [0, 1, 2])
+@pytest.mark.parametrize("count", [0, 1, 2, 3])
 def test_valid_certificate_counts_use_the_project_selection_call(inputs, count):
     profile, analysis = inputs
+    profile.certificates = [
+        Certificate(id=f"cert_{index}", name=f"Course {index}", issuer="Academy")
+        for index in range(1, 4)
+    ]
     ids = [certificate.id for certificate in profile.certificates[:count]]
     response = draft(["main1", "main2", "main3"]).model_copy(
         update={"selected_certificate_ids": ids}
@@ -429,6 +432,7 @@ def test_valid_certificate_counts_use_the_project_selection_call(inputs, count):
     )
 
     assert len(provider.calls) == 1
+    assert "select 0 to 3 distinct IDs" in provider.calls[0]["user"]
     assert cv.selected_certificate_ids == ids
     assert certificate_policy_errors(ids, profile) == []
 
@@ -438,7 +442,7 @@ def test_valid_certificate_counts_use_the_project_selection_call(inputs, count):
     [
         (["missing"], "unknown_certificate_id:missing"),
         (["cert_rag_dlai", "cert_rag_dlai"], "duplicate_certificate_id:cert_rag_dlai"),
-        (["cert_rag_dlai", "cert_foundation_langchain", "missing"], "too_many_certificates:max=2"),
+        (["cert_1", "cert_2", "cert_3", "cert_4"], "too_many_certificates:max=3"),
     ],
 )
 def test_invalid_certificate_selection_retries_with_same_cv_schema(inputs, ids, error):
@@ -509,6 +513,32 @@ def test_short_second_selection_is_advisory(inputs):
     assert cv.selected_project_ids == ["main1", "main2"]
     assert "validation_error:too_few_projects:min=3" in cv.warnings
     assert [call["purpose"] for call in provider.calls] == ["cv_adaptation", "cv_selection_correction"]
+
+
+@pytest.mark.parametrize(
+    "final_ids",
+    [
+        ["main2", "special1", "main3"],
+        ["main2", "special1", "main3", "main1"],
+    ],
+)
+def test_model_reselects_projects_after_returning_four(inputs, final_ids):
+    profile, analysis = inputs
+    original_ids = ["main3", "special1", "main1", "main2"]
+    provider = SequenceProvider([draft(original_ids), draft(final_ids)])
+
+    cv = CvAdapter(profile, provider).adapt(
+        analysis, job_title="Data Scientist", job_company="Example"
+    )
+
+    assert [call["purpose"] for call in provider.calls] == ["cv_adaptation", "cv_selection_correction"]
+    assert "Select exactly 3 unique projects" in provider.calls[0]["system"]
+    assert "Select exactly 3 unique projects" in provider.calls[0]["user"]
+    assert "too_many_projects:max=3" in provider.calls[1]["user"]
+    assert "using exactly 3 unique eligible projects" in provider.calls[1]["user"]
+    assert cv.selected_project_ids == final_ids
+    assert [reason.project_id for reason in cv.project_selection_reasons] == final_ids
+    assert ("validation_error:too_many_projects:max=3" in cv.warnings) == (len(final_ids) > 3)
 
 
 @pytest.mark.parametrize(

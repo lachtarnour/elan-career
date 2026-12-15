@@ -39,8 +39,8 @@ from smartapply.database.models import (
 from smartapply.database.scope_checkpoints import ScopeCheckpoint
 
 
-def confirmed_offer_ids(session: Session, job_id: int) -> set[int]:
-    members = {job_id}
+def confirmed_offer_ids(session: Session, job_ids: list[int]) -> set[int]:
+    members = set(job_ids)
     while True:
         rows = session.execute(
             select(Job.id, Job.canonical_job_id).where(

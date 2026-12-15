@@ -582,6 +582,24 @@ def test_minimum_ai_score_survives_sort_refresh_and_status_changes(bridge):
     assert seen[-1]["min_llm_score"] is None
 
 
+def test_changing_only_maximum_ai_score_invalidates_pending_selection(bridge):
+    seen, selected = [], []
+    bridge.service.list_jobs = lambda **kwargs: seen.append(kwargs) or []
+    bridge.allMatchingJobsReady.connect(selected.append)
+    bridge.setLlmScoreRangePercent(65, 87)
+    bridge.loadJobs("", "analyzed", "llm_score", False)
+    bridge._read_pool.finish_next()
+    assert (seen[-1]["min_llm_score"], seen[-1]["max_llm_score"]) == (0.65, 0.87)
+    bridge.selectAllMatchingJobs()
+    bridge.setLlmScoreRangePercent(65, 80)
+    bridge._read_pool.finish_next()
+    assert selected == []
+    bridge.selectAllMatchingJobs()
+    bridge._read_pool.finish_next()
+    assert (seen[-1]["min_llm_score"], seen[-1]["max_llm_score"]) == (0.65, 0.80)
+    assert selected == [[]]
+
+
 def test_offer_loading_compares_displayed_id_and_ignores_late_other_offer(bridge):
     bridge.service.get_job = lambda job: {"id": job}
     bridge._selected_job_id = 1

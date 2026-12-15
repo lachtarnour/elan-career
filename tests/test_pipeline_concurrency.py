@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from smartapply.config import get_settings
+from smartapply.cv.project_selection import MissingProfileProjectsError
 from smartapply.database import session_scope
 from smartapply.database.models import Application, Job, JobAnalysis, JobScore, JobStatus
 from smartapply.llm import MotivationLetter, OfferExtractionOutput
@@ -121,8 +122,8 @@ def test_cancelled_extraction_does_not_start_fit_call(isolated_db):
     assert calls == ["job_offer_extraction"]
 
 
-@pytest.mark.parametrize("change", ["sent", "description", "notes", "cancel"])
-def test_publication_revalidates_state_and_preserves_old_files(isolated_db, change):
+@pytest.mark.parametrize("change", ["sent", "description", "notes", "cancel", "profile"])
+def test_publication_revalidates_state_and_preserves_old_files(isolated_db, change, monkeypatch):
     job_id = insert_job(analyzed=True)
     with session_scope() as session:
         application = Application(job_id=job_id, cv_docx_path="old", cv_json={"old": True},
@@ -135,6 +136,8 @@ def test_publication_revalidates_state_and_preserves_old_files(isolated_db, chan
     previous = final / "previous.docx"
     previous.write_bytes(b"previous complete dossier")
     cancelled = Event()
+    profile = get_profile()
+    chosen_project = profile.projects[0].id
 
     def render_all(**kwargs):
         report = kwargs["report"]
@@ -150,13 +153,17 @@ def test_publication_revalidates_state_and_preserves_old_files(isolated_db, chan
                 job.description = "Changed after rendering"
             elif change == "notes":
                 app.notes = "Note edited during generation"
-            else:
+            elif change == "cancel":
                 cancelled.set()
+            elif change == "profile":
+                updated_profile = profile.model_copy(update={"projects": profile.projects[1:]})
+                monkeypatch.setattr("smartapply.pipeline.applier.get_profile", lambda: updated_profile)
 
     renderer = SimpleNamespace(render_all=render_all, add_document_rows=lambda *args: None)
-    applier = Applier(profile=get_profile(), llm=None, adapter=None, validator=None,
-                      renderer=renderer, stop_requested=cancelled.is_set)
-    adapted = SimpleNamespace(model_dump=lambda: {"new": True})
+    applier = Applier(profile=profile, llm=None, adapter=None, validator=None,
+                      renderer=renderer, stop_requested=cancelled.is_set,
+                      use_global_profile=change == "profile")
+    adapted = SimpleNamespace(selected_project_ids=[chosen_project], model_dump=lambda: {"new": True})
     applier._generate_draft = lambda **kwargs: (
         adapted, MotivationLetter(subject="Application", body="Motivation"),
     )
@@ -168,7 +175,10 @@ def test_publication_revalidates_state_and_preserves_old_files(isolated_db, chan
         with session_scope() as session:
             assert session.get(Application, application_id).notes == "Note edited during generation"
     else:
-        expected = TaskCancelledError if change == "cancel" else StaleTaskResultError
+        expected = {
+            "cancel": TaskCancelledError,
+            "profile": MissingProfileProjectsError,
+        }.get(change, StaleTaskResultError)
         with pytest.raises(expected):
             applier.apply(job_id, force_regenerate=True)
         assert previous.read_bytes() == b"previous complete dossier"

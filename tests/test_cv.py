@@ -397,6 +397,10 @@ class _RepairHarness(CvWriterMixin):
 
 
 def _repair_valid_body() -> str:
+    introduction = (
+        "With a degree in applied statistics, I have focused my work on practical data problems. "
+        "I am applying for the Data Scientist role."
+    )
     refrain = (
         "I value careful analysis, clear communication, reliable delivery, and "
         "thoughtful collaboration."
@@ -409,7 +413,8 @@ def _repair_valid_body() -> str:
         "For this role, I would bring the same structured approach, attention "
         "to quality, and focus on useful outcomes.",
     )
-    return "\n\n".join(f"{opening} {' '.join([refrain] * 4)}" for opening in openings)
+    paragraphs = [f"{opening} {' '.join([refrain] * 5)}" for opening in openings]
+    return "\n\n".join([introduction, *paragraphs])
 
 
 def _repair_too_long_body() -> str:
@@ -537,6 +542,27 @@ def test_html_renderer_preserves_candidate_and_selected_project_content() -> Non
             assert escape(project.name) not in html
 
 
+@pytest.mark.parametrize("github, linkedin", [(True, True), (True, False), (False, True), (False, False)])
+def test_cv_html_puts_social_links_on_one_contact_line(github, linkedin):
+    from bs4 import BeautifulSoup
+
+    profile = get_profile().model_copy(deep=True)
+    profile.identity.github = "https://github.com/example" if github else None
+    profile.identity.linkedin = "https://www.linkedin.com/in/example" if linkedin else None
+    profile.identity.website = "https://example.com/"
+    html = HtmlApplicationRenderer(profile).render_cv_html(_valid_adapted_cv())
+    contact = BeautifulSoup(html, "html.parser").select_one(".contact")
+    rows = contact.select(".contact-item")
+    expected = [name for name, present in (("GitHub", github), ("LinkedIn", linkedin)) if present]
+    social_rows = [row for row in rows if any(a.get_text(strip=True) in expected for a in row.select("a"))]
+
+    assert len(social_rows) == int(bool(expected))
+    if expected:
+        assert social_rows[0].get_text(" ", strip=True) == " | ".join(expected)
+        assert [a.get_text(strip=True) for a in social_rows[0].select("a")] == expected
+    assert [a.get("href") for a in rows[-1].select("a")] == ["https://example.com/"]
+
+
 def test_letter_renderer_uses_adapted_headline_and_fallback() -> None:
     profile = get_profile()
     renderer = HtmlApplicationRenderer(profile)
@@ -587,6 +613,54 @@ def test_document_company_label_hides_anonymous_placeholders(
     expected: str,
 ) -> None:
     assert _document_company_label(job_company, extracted_company_name, language) == expected
+
+
+@pytest.mark.parametrize("overflow_attempts", [0, 2, 5, 7, 8])
+def test_cv_pdf_tries_layouts_from_airy_to_compact(monkeypatch, tmp_path, overflow_attempts):
+    from smartapply.cv import html_renderer
+
+    rendered = []
+    page_counts = iter([2] * overflow_attempts + [1])
+
+    def capture(html, path, *, base_dir):
+        rendered.append(html)
+        return Path(path)
+
+    monkeypatch.setattr(html_renderer, "html_to_pdf", capture)
+    monkeypatch.setattr(html_renderer, "pdf_page_count", lambda path: next(page_counts))
+    renderer = HtmlApplicationRenderer(get_profile())
+    cv = _valid_adapted_cv()
+    output = tmp_path / "cv.pdf"
+
+    assert renderer.save_cv_pdf(cv, output) == output
+    expected_layouts = [
+        "cv-very-airy", "cv-airy", "cv-balanced", "cv-compact", "cv-ultra",
+        "cv-ultra", "cv-ultra", "cv-ultra", "cv-ultra",
+    ]
+    expected_margins = ["10.5mm 13.5mm 9.5mm 13.5mm"] * 5 + [
+        "8mm 11mm", "7mm 9mm", "7mm 9mm", "6mm",
+    ]
+    assert len(rendered) == overflow_attempts + 1
+    for level, (html, layout, margins) in enumerate(zip(
+        rendered, expected_layouts[:len(rendered)], expected_margins[:len(rendered)], strict=True,
+    ), start=1):
+        gap = 7 if level == 9 else 9
+        assert f"gap: max({gap}px, var(--section-gap));" in html
+        assert f'<body class="{layout}">' in html
+        assert f"margin: {margins};" in html
+        assert cv.professional_summary in html
+        assert "body.cv-very-airy {\n      --body-size: 11pt;" in html
+        assert "body.cv-balanced {\n      --body-size: 9.5pt;\n      --line-height: 1.40;" in html
+    for html in rendered[5:]:
+        assert html.rindex("--section-justify: flex-start;") > html.rindex(
+            "--section-justify: space-between;"
+        )
+    if overflow_attempts == 8:
+        assert rendered[-1].rindex("--line-height: 1.28;") > rendered[-1].rindex(
+            "--line-height: 1.36;"
+        )
+    if overflow_attempts == 7:
+        assert "--line-height: 1.30;" in rendered[-1]
 
 
 @pytest.mark.parametrize("filename_candidate_name", [None, "Nour Lachtar"])

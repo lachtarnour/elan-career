@@ -253,6 +253,7 @@ class Project(BaseModel):
     keywords: list[str] = Field(default_factory=list)
     status: str | None = None
     url: HttpUrl | None = None
+    demo_url: HttpUrl | None = None
     selection_policy: ProjectSelectionPolicy = Field(default_factory=ProjectSelectionPolicy)
 
     @property

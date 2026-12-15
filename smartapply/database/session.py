@@ -56,8 +56,13 @@ def get_engine() -> Engine:
 
 
 def _configure_sqlite(engine: Engine) -> None:
+    from smartapply.database.repository.company_sends import application_employer_key
+
     @event.listens_for(engine, "connect")
     def set_sqlite_pragmas(dbapi_connection, _connection_record) -> None:
+        dbapi_connection.create_function(
+            "elan_application_employer_key", 2, application_employer_key, deterministic=True
+        )
         cursor = dbapi_connection.cursor()
         try:
             cursor.execute("PRAGMA foreign_keys=ON")
@@ -97,6 +102,10 @@ def init_db(*, run_maintenance: bool = True) -> None:
     remove_embeddings(get_engine())
     auto_migrate()
     ensure_indexes()
+    from smartapply.database.repository.company_sends import backfill_company_sends
+
+    with write_session_scope(notify=False) as session:
+        backfill_company_sends(session)
     from smartapply.database.ingest_revision import ensure_ingest_revision
 
     ensure_ingest_revision(get_engine())

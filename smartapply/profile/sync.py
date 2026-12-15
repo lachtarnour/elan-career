@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -37,7 +38,7 @@ def _read_files(directory: Path) -> dict[str, bytes]:
     return files
 
 
-def _validate_files(files: dict[str, bytes], label: str) -> None:
+def _validate_files(files: dict[str, bytes], label: str) -> Profile:
     missing = [name for name in REQUIRED_FILES.values() if name not in files]
     if missing:
         raise ValueError(f"{label}: missing required files: {', '.join(missing)}")
@@ -45,7 +46,7 @@ def _validate_files(files: dict[str, bytes], label: str) -> None:
         data = {
             key: json.loads(files[name]) for key, name in PROFILE_FILES.items() if name in files
         }
-        Profile.model_validate(data)
+        return Profile.model_validate(data)
     except ValueError as exc:
         raise ValueError(f"{label}: invalid profile JSON or schema; no files copied") from exc
 
@@ -76,6 +77,7 @@ def sync_profile(
     destination: Path | str,
     *,
     dry_run: bool = False,
+    validate_projects: Callable[[Profile], None] | None = None,
 ) -> ProfileSyncResult:
     """Copy source files in one direction; never merge or delete individual records.
 
@@ -95,7 +97,7 @@ def sync_profile(
     incoming = _read_files(source)
     original = _read_files(destination)
     _validate_files(incoming, "Source")
-    _validate_files({**original, **incoming}, "Result")
+    merged_profile = _validate_files({**original, **incoming}, "Result")
 
     created = tuple(sorted(incoming.keys() - original.keys()))
     updated = tuple(
@@ -109,6 +111,8 @@ def sync_profile(
     retained = tuple(sorted(original.keys() - incoming.keys()))
     result = ProfileSyncResult(source, destination, created, updated, unchanged, retained)
     changes = created + updated
+    if validate_projects is not None and "projects.json" in changes:
+        validate_projects(merged_profile)
     if dry_run or not changes:
         return result
 
@@ -153,3 +157,40 @@ def sync_profile(
         clear_cache()
 
     return ProfileSyncResult(source, destination, created, updated, unchanged, retained, backup)
+
+
+def keep_ready_application_projects(profile: Profile) -> None:
+    """Validate a proposed active catalogue against pending application CVs."""
+    from sqlalchemy import inspect, select
+    from sqlalchemy.engine import make_url
+
+    from smartapply.config import get_settings
+    from smartapply.database import get_engine, session_scope
+    from smartapply.database.models import Application
+    from smartapply.jobsearch.status import READY_APPLICATION_STATUSES
+
+    url = make_url(get_settings().database_url)
+    if url.get_backend_name() == "sqlite" and url.database not in {None, "", ":memory:"}:
+        if not Path(url.database).expanduser().is_file():
+            return
+    if not inspect(get_engine()).has_table(Application.__tablename__):
+        return
+
+    profile_ids = {project.id for project in profile.projects}
+    with session_scope() as session:
+        rows = session.execute(
+            select(Application.id, Application.cv_json).where(
+                Application.status.in_(READY_APPLICATION_STATUSES),
+                Application.form_submitted_at.is_(None),
+            ).order_by(Application.id)
+        )
+        conflicts = []
+        for application_id, cv in rows:
+            missing = set((cv or {}).get("selected_project_ids", [])) - profile_ids
+            if missing:
+                conflicts.append(f"n° {application_id} ({', '.join(sorted(missing))})")
+    if conflicts:
+        raise ValueError(
+            "La synchronisation retirerait des projets référencés par des dossiers prêts. "
+            + ", ".join(conflicts)
+        )

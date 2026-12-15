@@ -191,7 +191,12 @@ class HtmlApplicationRenderer:
     def pdf_available(self) -> bool:
         return _weasyprint_html() is not None or _chrome_executable() is not None
 
-    def render_cv_html(self, adapted: AdaptedCV, *, force_one_page: bool = False) -> str:
+    def render_cv_html(
+        self, adapted: AdaptedCV, *, force_one_page: bool = False,
+        print_fit: str = "", layout_override: str = "",
+    ) -> str:
+        if force_one_page and not print_fit:
+            print_fit = "narrow"
         template = self.env.get_template("cv.html.j2")
         exp_by_id = {exp.id: exp for exp in self.profile.experiences}
         project_by_id = {project.id: project for project in self.profile.projects}
@@ -225,12 +230,18 @@ class HtmlApplicationRenderer:
             project_by_id=project_by_id,
         )
         skill_categories = self._skill_categories_for(adapted)
-        layout_class = self._layout_class(
+        layout_class = layout_override or self._layout_class(
             experiences=experiences,
             projects=selected_projects,
             skill_categories=skill_categories,
-            force_one_page=force_one_page,
+            force_one_page=bool(print_fit),
         )
+        contact_rows = []
+        for item in self._contact_items():
+            if item.get("kind") == "social" and contact_rows and contact_rows[-1][0].get("kind") == "social":
+                contact_rows[-1].append(item)
+            else:
+                contact_rows.append([item])
 
         return template.render(
             profile=self.profile,
@@ -242,8 +253,9 @@ class HtmlApplicationRenderer:
             languages=list(self.profile.languages),
             certificates=selected_certificates(self.profile, adapted.selected_certificate_ids),
             contact_line=self._contact_line(),
-            contact_items=self._contact_items(),
+            contact_rows=contact_rows,
             layout_class=layout_class,
+            print_fit=print_fit,
         )
 
     def render_letter_html(
@@ -304,15 +316,27 @@ class HtmlApplicationRenderer:
         stop_requested: Callable[[], bool] | None = None,
     ) -> Path:
         render_options = {"stop_requested": stop_requested} if stop_requested else {}
-        path = html_to_pdf(self.render_cv_html(adapted), path, base_dir=TEMPLATES_DIR,
-                           **render_options)
-        if pdf_page_count(path) > 1:
+        # Try the airiest layout first, regardless of the HTML density estimate.
+        layouts = (
+            ("cv-very-airy", ""),
+            ("cv-airy", ""),
+            ("cv-balanced", ""),
+            ("cv-compact", ""),
+            ("cv-ultra", ""),
+            ("cv-ultra", "narrow"),
+            ("cv-ultra", "narrower"),
+            ("cv-ultra", "balanced_spacing"),
+            ("cv-ultra", "tight_spacing"),
+        )
+        for layout_class, print_fit in layouts:
             path = html_to_pdf(
-                self.render_cv_html(adapted, force_one_page=True),
+                self.render_cv_html(adapted, print_fit=print_fit, layout_override=layout_class),
                 path,
                 base_dir=TEMPLATES_DIR,
                 **render_options,
             )
+            if pdf_page_count(path) == 1:
+                break
         return path
 
     def save_letter_pdf(
@@ -345,8 +369,8 @@ class HtmlApplicationRenderer:
             {"label": str(identity.email), "href": f"mailto:{identity.email}"},
             {"label": identity.phone, "href": None} if identity.phone else None,
             {"label": identity.location, "href": None},
-            {"label": "GitHub", "href": str(identity.github)} if identity.github else None,
-            {"label": "LinkedIn", "href": str(identity.linkedin)} if identity.linkedin else None,
+            {"label": "GitHub", "href": str(identity.github), "kind": "social"} if identity.github else None,
+            {"label": "LinkedIn", "href": str(identity.linkedin), "kind": "social"} if identity.linkedin else None,
             (
                 {
                     "label": self._display_url(str(identity.website)),

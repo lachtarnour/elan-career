@@ -170,7 +170,7 @@ def job_operation(job_ids: Iterable[int], *, operation: str) -> Iterator[None]:
             _notify()
 
 
-def _publication_lock_path(application_id: int) -> Path:
+def _publication_lock_path(application_id: int | None = None) -> Path:
     from smartapply.config import get_settings
     from smartapply.database import get_engine
 
@@ -183,7 +183,23 @@ def _publication_lock_path(application_id: int) -> Path:
         identity = url.render_as_string(hide_password=False)
         directory = get_settings().cache_dir / ".elan-locks"
     fingerprint = hashlib.sha256(identity.encode()).hexdigest()[:24]
-    return directory / fingerprint / f"application-{int(application_id)}.lock"
+    lock_name = (
+        "profile-projects.lock" if application_id is None else f"application-{int(application_id)}.lock"
+    )
+    return directory / fingerprint / lock_name
+
+
+@contextmanager
+def project_catalog_publication() -> Iterator[None]:
+    """Serialize ready dossier publication with changes to the active project catalogue."""
+    path = _publication_lock_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 @contextmanager

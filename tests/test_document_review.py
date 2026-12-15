@@ -76,6 +76,10 @@ class _ReviewHarness(CvWriterMixin):
 
 
 def _body():
+    introduction = (
+        "With a degree in applied statistics, I have focused my work on practical data problems. "
+        "I am applying for the Data Scientist role."
+    )
     refrain = (
         "I value careful analysis, clear communication, reliable delivery, and "
         "thoughtful collaboration."
@@ -88,7 +92,8 @@ def _body():
         "For this role, I would bring the same structured approach, attention "
         "to quality, and focus on useful outcomes.",
     )
-    return "\n\n".join(f"{opening} {' '.join([refrain] * 4)}" for opening in openings)
+    paragraphs = [f"{opening} {' '.join([refrain] * 5)}" for opening in openings]
+    return "\n\n".join([introduction, *paragraphs])
 
 
 @pytest.fixture
@@ -799,9 +804,9 @@ def test_factual_repair_crossing_word_limit_rolls_back_without_confirmation(docu
     profile, cv, letter, analysis = documents
     # Construct a synthetic boundary case; the exact count is the program's,
     # not a guessed count returned by the model.
-    padding = " ".join(["context"] * (240 - _word_count(letter.body)))
+    padding = " ".join(["context"] * (280 - _word_count(letter.body)))
     original = letter.model_copy(update={"body": f"{letter.body} {padding}".rstrip()})
-    assert _word_count(original.body) == 240
+    assert _word_count(original.body) == 280
     correction = _review(
         issues=[
             _issue(
@@ -815,8 +820,8 @@ def test_factual_repair_crossing_word_limit_rolls_back_without_confirmation(docu
     (_, revised_letter), report, provider = _run((profile, cv, original, analysis), [correction])
 
     assert revised_letter == original
-    assert _word_count(revised_letter.body) == 240
-    assert any("letter_too_long:241" in error for error in report.validation_errors)
+    assert _word_count(revised_letter.body) == 280
+    assert any("letter_too_long:281" in error for error in report.validation_errors)
     assert len(provider.calls) == 2
 
 
@@ -1003,7 +1008,7 @@ def test_ignored_style_patch_does_not_overlap_an_authorized_patch(documents):
         "summary_too_many_lines",
         "letter_too_short",
         "letter_too_long",
-        "letter_not_3_paragraphs",
+        "letter_not_4_paragraphs",
     ],
 )
 def test_clean_llm_review_cannot_approve_an_initial_objective_limit_violation(documents, violation):
@@ -1019,14 +1024,15 @@ def test_clean_llm_review_cannot_approve_an_initial_objective_limit_violation(do
             }
         )
     elif violation in {"letter_too_short", "letter_too_long"}:
-        count = 179 if violation == "letter_too_short" else 241
+        count = 219 if violation == "letter_too_short" else 281
         letter = letter.model_copy(
             update={
                 "body": "\n\n".join(
                     [
+                        " ".join(["analysis"] * 30),
                         " ".join(["analysis"] * 60),
                         " ".join(["analysis"] * 60),
-                        " ".join(["analysis"] * (count - 120)),
+                        " ".join(["analysis"] * (count - 150)),
                     ]
                 )
             }
@@ -1044,7 +1050,7 @@ def test_clean_llm_review_cannot_approve_an_initial_objective_limit_violation(do
     assert len(provider.calls) == 1
 
 
-@pytest.mark.parametrize("letter_words", [180, 240])
+@pytest.mark.parametrize("letter_words", [220, 280])
 def test_exact_objective_boundaries_remain_acceptable_without_truncation(documents, letter_words):
     from smartapply.cv.motivation_validator import _word_count
 
@@ -1055,9 +1061,10 @@ def test_exact_objective_boundaries_remain_acceptable_without_truncation(documen
         update={
             "body": "\n\n".join(
                 [
+                    " ".join(["analysis"] * 30),
                     " ".join(["analysis"] * 60),
                     " ".join(["analysis"] * 60),
-                    " ".join(["analysis"] * (letter_words - 120)),
+                    " ".join(["analysis"] * (letter_words - 150)),
                 ]
             )
         }
@@ -1079,7 +1086,7 @@ def test_structure_repair_can_resolve_an_initial_objective_violation(documents):
 
     profile, cv, letter, analysis = documents
     original = letter.model_copy(update={"body": letter.body + " extra" * 100})
-    assert _word_count(original.body) > 240
+    assert _word_count(original.body) > 280
     correction = _review(
         issues=[
             _issue(

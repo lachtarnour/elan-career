@@ -369,6 +369,11 @@ class CvDocxRenderer:
             _link_run(name, str(proj.url))
         desc = p.add_run(f"  {proj.description}")
         desc.font.size = Pt(self.style.body_font_size)
+        if proj.demo_url:
+            desc.add_text(" ")
+            demo = p.add_run("View the demo")
+            demo.font.size = Pt(self.style.body_font_size)
+            _link_run(demo, str(proj.demo_url))
 
     def _write_languages(self, doc: DocxDocument) -> None:
         p = doc.add_paragraph()
@@ -379,16 +384,14 @@ class CvDocxRenderer:
         r.font.size = Pt(self.style.body_font_size)
 
     def _write_certificates(self, doc: DocxDocument, certificates: list[Certificate]) -> None:
-        for cert in certificates:
-            p = doc.add_paragraph()
-            r1 = p.add_run(cert.name)
-            r1.bold = False
-            r1.font.size = Pt(self.style.body_font_size)
+        paragraph = doc.add_paragraph()
+        font_size = Pt(self.style.body_font_size)
+        name_color = RGBColor.from_string(self.style.text_color_hex)
+        for index, cert in enumerate(certificates):
+            if index:
+                paragraph.add_run(" | ").font.size = font_size
+            name = paragraph.add_run(cert.name)
+            name.font.size = font_size
             if cert.url:
-                _link_run(r1, str(cert.url))
-            r2 = p.add_run(f" — {cert.issuer}")
-            r2.font.size = Pt(self.style.body_font_size)
-            if cert.description:
-                r3 = p.add_run(f" — {cert.description}")
-                r3.font.size = Pt(self.style.body_font_size)
-                r3.font.color.rgb = RGBColor.from_string(self.style.muted_color_hex)
+                _link_run(name, str(cert.url), underline=False)
+            name.font.color.rgb = name_color

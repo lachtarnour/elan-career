@@ -62,6 +62,22 @@ Item {
         deleteOfferDialog.open()
     }
 
+    function canMutateSelection(ids) {
+        return root.bulkManagementAvailable && ids.length > 0 && !AppBridge.shutdownRequested
+            && !AppBridge.offerSelectionMutating && !AppBridge.analysisArchiving
+            && !root.anyJobBusy(ids) && !ids.some(function(id) {
+                return root.generationReservedIds.indexOf(id) >= 0
+            })
+    }
+
+    function confirmSelectionAction(deleting) {
+        if (!canMutateSelection(selectedIds)) return
+        selectionConfirm.ids = selectedIds.slice()
+        selectionConfirm.status = filterStatus
+        selectionConfirm.deleting = deleting
+        selectionConfirm.open()
+    }
+
     function chooseGenerationMode(ids, shortlist, count) {
         if (shortlist ? !generationLaunchEnabled : !canStartGeneration(ids)) return
         generationMode.jobIds = ids.slice()
@@ -100,11 +116,35 @@ Item {
             else AppBridge.deleteReadyOffer(targetJobId)
         }
     }
+    ConfirmDialog {
+        id: selectionConfirm
+        objectName: "offerSelectionConfirm"
+        anchors.centerIn: parent
+        property var ids: []
+        property string status: ""
+        property bool deleting: false
+        heading: (deleting ? "Supprimer " : "Archiver ") + ids.length
+            + (ids.length === 1 ? " offre ?" : " offres ?")
+        message: !deleting ? "Les analyses et les dossiers seront conservés."
+            : "Les offres sélectionnées, leurs copies confirmées et leurs analyses seront effacées définitivement."
+                + (status === "ready_for_form_submission" ? " Leurs dossiers de candidature seront aussi supprimés." : "")
+        confirmText: deleting ? "Supprimer définitivement" : "Archiver"
+        kind: deleting ? "danger" : "warning"
+        iconSource: Theme.icon(deleting ? "trash" : "archive")
+        confirmEnabled: status === root.filterStatus && root.canMutateSelection(ids)
+        onAccepted: {
+            if (!confirmEnabled) return
+            if (deleting) AppBridge.deleteSelectedOffers(ids, status)
+            else AppBridge.archiveSelectedOffers(ids, status)
+        }
+    }
     readonly property var documentReviewPoints: applicationData.review_points || []
     readonly property int documentReviewPointCount: documentReviewPoints.length
     property string sortKey: "llm_score"
     property bool sortAscending: false
     property string filterStatus: "analyzed"
+    readonly property bool bulkManagementAvailable: filterStatus === "analyzed"
+        || filterStatus === "ready_for_form_submission"
     property string requestedFilter: "analyzed"
     property string filterDisposition: ""
     property string archiveOrigin: ""
@@ -121,11 +161,15 @@ Item {
     readonly property int selectWidth: 24
     readonly property int experienceWidth: Math.round(52 + 12 * tableScale)
     readonly property int llmScoreWidth: Math.round(42 + 6 * tableScale)
+    readonly property int companySendsWidth: 84
     readonly property int publishedDateWidth: Math.round(76 + 12 * tableScale)
     readonly property int operationDateWidth: Math.round(94 + 10 * tableScale)
     readonly property int archiveDateWidth: Math.round(110 + 10 * tableScale)
     readonly property bool isNewOffersFilter: filterStatus === "scraped"
     readonly property bool showsLifecycleDate: ["analyzed", "ready_for_form_submission", "sent"].indexOf(filterStatus) >= 0
+    readonly property bool showsCompanySends: filterStatus === "analyzed"
+        || filterStatus === "ready_for_form_submission"
+    readonly property string companySendsHelp: "Candidatures envoyées à cette entreprise au cours des deux derniers mois. Un tiret indique une entreprise non identifiée."
     readonly property bool showsArchiveDate: filterStatus === "archived"
     // Nouvelle shows the source publication date beside the local-filter
     // disposition. Unknown publication dates remain explicit instead of
@@ -136,6 +180,7 @@ Item {
     readonly property int rightColumnsWidth: Math.max(
         publishedDateWidth + columnGap + filterDispositionWidth,
         llmScoreWidth + columnGap + Math.max(operationDateWidth, archiveDateWidth))
+        + (showsCompanySends ? companySendsWidth + columnGap : 0)
     readonly property int visibleColumnGapCount: 5
     readonly property real textColumnsWidth: Math.max(0, tableContentWidth - selectWidth - experienceWidth - rightColumnsWidth - columnGap * visibleColumnGapCount)
     readonly property int companyWidth: Math.round(textColumnsWidth * 0.26)
@@ -264,6 +309,7 @@ Item {
     function lifecycleDateX(contentWidth) { return contentWidth - operationDateWidth }
     function archiveDateX(contentWidth) { return contentWidth - archiveDateWidth }
     function llmScoreX(contentWidth) { return contentWidth - rightColumnsWidth }
+    function companySendsX(contentWidth) { return lifecycleDateX(contentWidth) - columnGap - companySendsWidth }
     function filterDispositionX(contentWidth) { return contentWidth - filterDispositionWidth }
     function publishedDateX(contentWidth) { return filterDispositionX(contentWidth) - columnGap - publishedDateWidth }
     function locationX(contentWidth) {
@@ -341,6 +387,17 @@ Item {
         selectedOrder = order
     }
     function clearSelection() { selectedJobs = ({}); selectedOrder = [] }
+    function removeFromSelection(jobIds) {
+        var removed = new Set(jobIds)
+        var remaining = {}
+        var order = selectedOrder.filter(function(id) {
+            if (removed.has(id)) return false
+            remaining[String(id)] = selectedJobs[String(id)]
+            return true
+        })
+        selectedJobs = remaining
+        selectedOrder = order
+    }
     function selectedIndex() {
         var rows = sortedJobs || []
         for (var i = 0; i < rows.length; ++i) {
@@ -438,8 +495,11 @@ Item {
         loadOffers(0)
     }
 
-    function setMinLlmScorePercent(percent) {
-        AppBridge.setMinimumLlmScorePercent(Number(percent))
+    function setLlmScoreRangePercent(minimum, maximum) {
+        var stored = AppBridge.llmScoreRangePercent
+        if (minimum === stored[0] && maximum === stored[1]) return
+        searchTimer.stop()
+        AppBridge.setLlmScoreRangePercent(minimum, maximum)
         restoreListScroll = false
         savedListScrollY = 0
         jobsTable.contentY = 0
@@ -523,20 +583,15 @@ Item {
 
     Connections {
         target: AppBridge
+        function onOffersArchived(jobIds) { root.removeFromSelection(jobIds) }
         function onOffersDeleted(jobIds, applicationIds) {
+            var removed = new Set(applicationIds)
             var drafts = {}
             for (var key in root.noteDrafts) {
-                if (applicationIds.indexOf(Number(key)) < 0) drafts[key] = root.noteDrafts[key]
+                if (!removed.has(Number(key))) drafts[key] = root.noteDrafts[key]
             }
             root.noteDrafts = drafts
-            var selected = {}
-            for (var jobKey in root.selectedJobs) {
-                if (jobIds.indexOf(Number(jobKey)) < 0) selected[jobKey] = root.selectedJobs[jobKey]
-            }
-            root.selectedJobs = selected
-            root.selectedOrder = root.selectedOrder.filter(function(id) {
-                return jobIds.indexOf(Number(id)) < 0
-            })
+            root.removeFromSelection(jobIds)
         }
         function onJobSelectionClearRequested() { root.clearSelection() }
         function onAllMatchingJobsReady(rows) {
@@ -856,85 +911,82 @@ Item {
                 }
             }
 
-            Rectangle {
+            OfferSelectionBar {
                 objectName: "offerSelectionBand"
                 Layout.fillWidth: true
-                Layout.preferredHeight: 48
-                radius: 13
-                color: root.selectedCount > 0 ? "#252039" : Theme.surfaceMuted
-                border.color: root.selectedCount > 0 ? Theme.accentLine : Theme.line
-                Rectangle { visible: root.selectedCount > 0; anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter; width: 3; height: 24; radius: 2; color: Theme.accentBright }
-                Text {
-                    visible: root.selectedCount === 0
-                    anchors.left: parent.left
-                    anchors.leftMargin: 14
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: AppBridge.jobsLoading ? "Chargement des offres…"
-                        : AppBridge.jobsTotal + (AppBridge.jobsTotal === 1 ? " offre" : " offres")
-                    color: Theme.inkMuted
-                    font.pixelSize: 11
+                selectedCount: root.selectedCount
+                emptyText: AppBridge.jobsLoading ? "Chargement des offres…"
+                    : AppBridge.jobsTotal + (AppBridge.jobsTotal === 1 ? " offre" : " offres")
+                AppButton {
+                    text: "Effacer"
+                    iconSource: Theme.icon("x")
+                    refined: true
+                    quiet: true
+                    iconSize: 13
+                    fontPixelSize: 11
+                    implicitHeight: 30
+                    onClicked: root.clearSelection()
                 }
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 12
-                    anchors.rightMargin: 8
-                    spacing: 8
-                    visible: root.selectedCount > 0
-                    Rectangle {
-                        Layout.preferredWidth: 28; Layout.preferredHeight: 28; radius: 9
-                        color: Theme.accentSoft; border.color: Theme.accentLine
-                        Text { anchors.centerIn: parent; text: root.selectedCount > 999 ? "999+" : root.selectedCount; color: Theme.accentDark; font.pixelSize: 11; font.weight: Font.Bold }
-                    }
-                    ColumnLayout {
-                        spacing: 1
-                        Text { text: root.selectedCount === 1 ? "1 offre sélectionnée" : root.selectedCount + " offres sélectionnées"; color: Theme.ink; font.pixelSize: 12; font.weight: Font.DemiBold }
-                    }
-                    Item { Layout.fillWidth: true }
-                    AppButton {
-                        text: "Effacer"
-                        iconSource: Theme.icon("x")
-                        refined: true
-                        quiet: true
-                        iconSize: 13
-                        fontPixelSize: 11
-                        implicitHeight: 30
-                        onClicked: root.clearSelection()
-                    }
-                    AppButton {
-                        visible: !root.isNewOffersFilter && root.topLabelIds.length > 0
-                        text: "Ajouter (" + root.topLabelIds.length + ")"
-                        iconSource: Theme.icon("plus")
-                        refined: true
-                        iconSize: 13
-                        fontPixelSize: 11
-                        implicitHeight: 30
-                        enabled: root.topLabelIds.length > 0 && !root.anyJobBusy(root.topLabelIds) && !AppBridge.shutdownRequested
-                        onClicked: AppBridge.labelJobsAsTop(root.topLabelIds)
-                    }
-                    AppButton {
-                        visible: root.rescueIds.length > 0
-                        text: "Désarchiver (" + root.rescueIds.length + ")"
-                        iconSource: Theme.icon("refresh")
-                        refined: true
-                        iconSize: 13
-                        fontPixelSize: 11
-                        implicitHeight: 30
-                        enabled: root.rescueIds.length > 0 && !AppBridge.shutdownRequested
-                        onClicked: AppBridge.rescueJobs(root.rescueIds)
-                    }
-                    AppButton {
-                        objectName: "offerCreateSelectionAction"
-                        visible: root.generationIds.length > 0
-                        text: "Créer (" + root.generationIds.length + ")"
-                        iconSource: Theme.icon("sparkle")
-                        kind: "primary"
-                        refined: true
-                        iconSize: 13
-                        fontPixelSize: 11
-                        implicitHeight: 30
-                        enabled: root.canStartGeneration(root.generationIds)
-                        onClicked: root.chooseGenerationMode(root.generationIds, false, 0)
-                    }
+                AppButton {
+                    objectName: "offerArchiveSelectionAction"
+                    visible: root.bulkManagementAvailable
+                    text: "Archiver (" + root.selectedCount + ")"
+                    iconSource: Theme.icon("archive")
+                    kind: "warning"
+                    refined: true
+                    iconSize: 13
+                    fontPixelSize: 11
+                    implicitHeight: 30
+                    enabled: root.canMutateSelection(root.selectedIds)
+                    onClicked: root.confirmSelectionAction(false)
+                }
+                AppButton {
+                    objectName: "offerDeleteSelectionAction"
+                    visible: root.bulkManagementAvailable
+                    text: "Supprimer (" + root.selectedCount + ")"
+                    iconSource: Theme.icon("trash")
+                    kind: "danger"
+                    refined: true
+                    iconSize: 13
+                    fontPixelSize: 11
+                    implicitHeight: 30
+                    enabled: root.canMutateSelection(root.selectedIds)
+                    onClicked: root.confirmSelectionAction(true)
+                }
+                AppButton {
+                    visible: !root.isNewOffersFilter && root.topLabelIds.length > 0
+                    text: "Ajouter (" + root.topLabelIds.length + ")"
+                    iconSource: Theme.icon("plus")
+                    refined: true
+                    iconSize: 13
+                    fontPixelSize: 11
+                    implicitHeight: 30
+                    enabled: root.topLabelIds.length > 0 && !root.anyJobBusy(root.topLabelIds) && !AppBridge.shutdownRequested
+                    onClicked: AppBridge.labelJobsAsTop(root.topLabelIds)
+                }
+                AppButton {
+                    visible: root.rescueIds.length > 0
+                    text: "Désarchiver (" + root.rescueIds.length + ")"
+                    iconSource: Theme.icon("refresh")
+                    refined: true
+                    iconSize: 13
+                    fontPixelSize: 11
+                    implicitHeight: 30
+                    enabled: root.rescueIds.length > 0 && !AppBridge.shutdownRequested
+                    onClicked: AppBridge.rescueJobs(root.rescueIds)
+                }
+                AppButton {
+                    objectName: "offerCreateSelectionAction"
+                    visible: root.generationIds.length > 0
+                    text: "Créer (" + root.generationIds.length + ")"
+                    iconSource: Theme.icon("sparkle")
+                    kind: "primary"
+                    refined: true
+                    iconSize: 13
+                    fontPixelSize: 11
+                    implicitHeight: 30
+                    enabled: root.canStartGeneration(root.generationIds)
+                    onClicked: root.chooseGenerationMode(root.generationIds, false, 0)
                 }
             }
 
@@ -973,6 +1025,23 @@ Item {
                                 SortHeader { x: root.experienceX(parent.width); width: root.experienceWidth; anchors.verticalCenter: parent.verticalCenter; title: "Exp."; sortKey: "experience"; active: root.sortKey === sortKey; ascending: root.sortAscending; onSortRequested: function(key) { root.sortBy(key) } }
                                 SortHeader { objectName: "offerLocationHeader"; x: root.locationX(parent.width); width: root.locationWidth; anchors.verticalCenter: parent.verticalCenter; title: "Lieu"; sortKey: "location"; active: root.sortKey === sortKey; ascending: root.sortAscending; onSortRequested: function(key) { root.sortBy(key) } }
                                 SortHeader { objectName: "offerIaHeader"; visible: !root.isNewOffersFilter; x: root.llmScoreX(parent.width); width: root.llmScoreWidth; anchors.verticalCenter: parent.verticalCenter; title: "IA"; sortKey: "llm_score"; active: root.sortKey === sortKey; ascending: root.sortAscending; centered: true; onSortRequested: function(key) { root.sortBy(key) } }
+                                SortHeader {
+                                    objectName: "offerCompanySendsHeader"
+                                    visible: root.showsCompanySends
+                                    x: root.companySendsX(parent.width)
+                                    width: root.companySendsWidth
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    title: "Déjà postulé\n· 2 mois"
+                                    sortKey: "company_sends"
+                                    active: root.sortKey === sortKey
+                                    ascending: root.sortAscending
+                                    centered: true
+                                    Accessible.description: root.companySendsHelp
+                                    ToolTip.visible: hovered
+                                    ToolTip.delay: 450
+                                    ToolTip.text: root.companySendsHelp
+                                    onSortRequested: function(key) { root.sortBy(key) }
+                                }
                                 SortHeader {
                                     objectName: "offerLifecycleDateHeader"
                                     visible: root.showsLifecycleDate
@@ -1113,6 +1182,17 @@ Item {
                                             color: modelData.llm_score === null || modelData.llm_score === undefined ? Theme.inkFaint : Theme.inkSoft
                                             font.pixelSize: root.tableTextSize - 1
                                             font.weight: Font.DemiBold
+                                        }
+                                        Text {
+                                            objectName: "offerCompanySends-" + modelData.id
+                                            visible: root.showsCompanySends
+                                            x: root.companySendsX(parent.width)
+                                            width: root.companySendsWidth
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            horizontalAlignment: Text.AlignHCenter
+                                            text: modelData.company_sends_two_months ?? "—"
+                                            color: text === "—" ? Theme.inkFaint : Theme.inkSoft
+                                            font.pixelSize: root.tableTextSize - 1
                                         }
                                         Text {
                                             objectName: "offerPublishedDate-" + modelData.id
@@ -2212,71 +2292,106 @@ Item {
                 visible: ["analyzed", "ready_for_form_submission", "sent"].indexOf(root.filterStatus) >= 0
                 spacing: 7
                 Text {
-                    text: "IA min."
+                    text: "Score IA"
                     color: Theme.inkMuted
                     font.pixelSize: 11
                     verticalAlignment: Text.AlignVCenter
                 }
-                Slider {
-                    id: minimumScoreSlider
-                    objectName: "offerMinimumLlmScoreSlider"
-                    Layout.preferredWidth: 150
+                RangeSlider {
+                    id: scoreRange
+                    objectName: "offerLlmScoreRangeSlider"
+                    readonly property bool filtering: AppBridge.llmScoreRangePercent[0] >= 0
+                        || AppBridge.llmScoreRangePercent[1] < 100
+                    readonly property bool dragging: first.pressed || second.pressed
+                    readonly property string rangeText: Math.round(first.value) + "–"
+                        + Math.round(second.value) + " %"
+                    Layout.preferredWidth: 180
                     Layout.preferredHeight: 24
                     from: 0
                     to: 100
                     stepSize: 1
-                    snapMode: Slider.SnapAlways
-                    value: Math.max(0, AppBridge.minimumLlmScorePercent)
+                    snapMode: RangeSlider.SnapAlways
                     leftPadding: 6
                     rightPadding: 6
-                    Accessible.name: "Score IA minimum"
+                    Accessible.name: "Plage de score IA"
+                    Accessible.description: filtering ? rangeText : "Aucun filtre"
                     ToolTip.visible: hovered
-                    ToolTip.text: "Le seuil porte sur le score IA global actuel. Les évaluations historiques restent visibles pour réévaluation."
-                    Accessible.description: AppBridge.minimumLlmScorePercent < 0
-                        ? "Aucun seuil" : Math.round(value) + " pour cent"
-                    onMoved: {
-                        if (!pressed) root.setMinLlmScorePercent(Math.round(value))
+                    ToolTip.text: "Réglez le score IA minimum et maximum. Les évaluations historiques restent visibles pour réévaluation."
+
+                    function restoreRange() {
+                        var stored = AppBridge.llmScoreRangePercent
+                        setValues(Math.max(0, stored[0]), stored[1])
                     }
-                    onPressedChanged: {
-                        if (!pressed) root.setMinLlmScorePercent(Math.round(value))
+
+                    function commitRange() {
+                        if (first.pressed || second.pressed) return
+                        var minimum = Math.round(first.value)
+                        var maximum = Math.round(second.value)
+                        var stored = AppBridge.llmScoreRangePercent
+                        if (minimum === Math.max(0, stored[0]) && maximum === stored[1]) return
+                        root.setLlmScoreRangePercent(minimum === 0 ? -1 : minimum, maximum)
                     }
+
+                    Component.onCompleted: restoreRange()
+                    Connections {
+                        target: AppBridge
+                        function onLlmScoreRangePercentChanged() { scoreRange.restoreRange() }
+                    }
+                    first.onMoved: commitRange()
+                    second.onMoved: commitRange()
+                    first.onPressedChanged: commitRange()
+                    second.onPressedChanged: commitRange()
+
                     background: Rectangle {
-                        x: minimumScoreSlider.leftPadding
-                        y: (minimumScoreSlider.height - height) / 2
-                        width: minimumScoreSlider.availableWidth
+                        x: scoreRange.leftPadding + scoreRange.first.handle.width / 2
+                        y: (scoreRange.height - height) / 2
+                        width: scoreRange.availableWidth - scoreRange.first.handle.width
                         height: 3
                         radius: 2
                         color: Theme.lineStrong
                         Rectangle {
-                            width: parent.width * minimumScoreSlider.visualPosition
+                            x: parent.width * Math.min(scoreRange.first.visualPosition, scoreRange.second.visualPosition)
+                            width: parent.width * Math.abs(scoreRange.second.visualPosition - scoreRange.first.visualPosition)
                             height: parent.height
                             radius: parent.radius
-                            color: Theme.accentBright
+                            color: scoreRange.filtering || scoreRange.dragging ? Theme.accentBright : Theme.lineStrong
                         }
                     }
-                    handle: Rectangle {
-                        x: minimumScoreSlider.leftPadding
-                            + minimumScoreSlider.visualPosition * (minimumScoreSlider.availableWidth - width)
-                        y: (minimumScoreSlider.height - height) / 2
-                        width: 12
-                        height: 12
-                        radius: 6
-                        color: minimumScoreSlider.pressed ? Theme.accentBright : Theme.inkSoft
+                    component ScoreHandle: Rectangle {
+                        required property real visualPosition
+                        required property bool pressed
+                        x: scoreRange.leftPadding + visualPosition * (scoreRange.availableWidth - width)
+                        y: (scoreRange.height - height) / 2
+                        implicitWidth: 14
+                        implicitHeight: 14
+                        radius: width / 2
+                        color: pressed ? Theme.accentBright : Theme.inkSoft
                         border.color: Theme.accentBright
-                        border.width: 1
+                        border.width: activeFocus ? 2 : 1
+                    }
+                    first.handle: ScoreHandle {
+                        objectName: "offerLlmScoreMinimumHandle"
+                        Accessible.name: "Score IA minimum"
+                        visualPosition: scoreRange.first.visualPosition
+                        pressed: scoreRange.first.pressed
+                    }
+                    second.handle: ScoreHandle {
+                        objectName: "offerLlmScoreMaximumHandle"
+                        Accessible.name: "Score IA maximum"
+                        visualPosition: scoreRange.second.visualPosition
+                        pressed: scoreRange.second.pressed
                     }
                 }
                 Text {
-                    Layout.preferredWidth: 44
-                    text: AppBridge.minimumLlmScorePercent < 0 && !minimumScoreSlider.pressed
-                        ? "Aucun" : Math.round(minimumScoreSlider.value) + " %"
-                    color: AppBridge.minimumLlmScorePercent < 0 ? Theme.inkMuted : Theme.inkSoft
+                    Layout.preferredWidth: 66
+                    text: scoreRange.filtering || scoreRange.dragging ? scoreRange.rangeText : "Aucun"
+                    color: scoreRange.filtering ? Theme.inkSoft : Theme.inkMuted
                     font.pixelSize: 11
                     font.weight: Font.DemiBold
                 }
                 AppButton {
-                    objectName: "offerMinimumLlmScoreClear"
-                    visible: AppBridge.minimumLlmScorePercent >= 0
+                    objectName: "offerLlmScoreRangeClear"
+                    visible: scoreRange.filtering
                     Layout.preferredWidth: visible ? 22 : 0
                     Layout.preferredHeight: 22
                     text: ""
@@ -2284,8 +2399,8 @@ Item {
                     iconSize: 11
                     refined: true
                     quiet: true
-                    Accessible.name: "Supprimer le score IA minimum"
-                    onClicked: root.setMinLlmScorePercent(-1)
+                    Accessible.name: "Réinitialiser la plage de score IA"
+                    onClicked: root.setLlmScoreRangePercent(-1, 100)
                 }
             }
             Item { Layout.fillWidth: true }

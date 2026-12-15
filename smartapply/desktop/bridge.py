@@ -25,7 +25,7 @@ from smartapply.desktop.generation_controller import GenerationController
 from smartapply.desktop.models import OfferListModel
 from smartapply.desktop.services import DesktopService, SearchResult
 from smartapply.desktop.workers import TaskWorker
-from smartapply.jobsearch.status import display_status
+from smartapply.jobsearch.status import SCORE_FILTER_STATUSES, display_status
 from smartapply.pipeline.ingest.role_families import default_search_query
 
 logger = logging.getLogger(__name__)
@@ -171,9 +171,12 @@ class DesktopBridge(QObject):
     shortlistTopKChanged = Signal()
     jobsChanged = Signal()
     minimumLlmScorePercentChanged = Signal()
+    llmScoreRangePercentChanged = Signal()
     duplicatePendingOnlyChanged = Signal()
     duplicateResolutionFinished = Signal(int, bool)
+    offersArchived = Signal("QVariantList")
     offersDeleted = Signal("QVariantList", "QVariantList")
+    offerSelectionMutatingChanged = Signal()
     companiesChanged = Signal()
     companiesLoadingChanged = Signal()
     companiesSavingChanged = Signal()
@@ -230,6 +233,7 @@ class DesktopBridge(QObject):
         self._shutdown_requested = False
         self._shutdown_ready = False
         self._analysis_archiving = False
+        self._offer_selection_mutating = False
         self._notes_failures: dict[int, tuple[str, int]] = {}
         self._notes_latest: dict[int, int] = {}
         self._notes_epochs: dict[int, int] = {}
@@ -287,10 +291,13 @@ class DesktopBridge(QObject):
         self._job_filter_disposition = ""
         self._job_archive_origin = ""
         self._job_mission_relation = ""
-        self._minimum_llm_score_percent = (
-            self.service.minimum_llm_score_percent()
-            if hasattr(self.service, "minimum_llm_score_percent") else -1
-        )
+        if hasattr(self.service, "llm_score_range_percent"):
+            self._minimum_llm_score_percent, self._maximum_llm_score_percent = (
+                self.service.llm_score_range_percent()
+            )
+        else:
+            self._minimum_llm_score_percent = getattr(self.service, "minimum_llm_score_percent", lambda: -1)()
+            self._maximum_llm_score_percent = 100
         self._activity: dict[str, Any] = {
             "title": "",
             "message": "",
@@ -356,7 +363,7 @@ class DesktopBridge(QObject):
 
     @Slot("QVariantList")
     def archiveAnalysisOffers(self, job_ids):  # noqa: N802
-        if self.shutdownRequested or self._analysis_archiving:
+        if self.shutdownRequested or self._analysis_archiving or self._offer_selection_mutating:
             return
         ids = list(dict.fromkeys(int(value) for value in job_ids if int(value) > 0))
         if not ids:
@@ -848,13 +855,38 @@ class DesktopBridge(QObject):
 
     @Slot(int)
     def setMinimumLlmScorePercent(self, value: int) -> None:  # noqa: N802
-        if not -1 <= value <= 100:
-            raise ValueError("Minimum IA score must be Aucun or 0–100 %")
-        if value != self._minimum_llm_score_percent:
-            self._minimum_llm_score_percent = value
+        self.setLlmScoreRangePercent(value, 100)
+
+    @Property("QVariantList", notify=llmScoreRangePercentChanged)
+    def llmScoreRangePercent(self) -> list[int]:  # noqa: N802
+        return [self._minimum_llm_score_percent, self._maximum_llm_score_percent]
+
+    @Slot(int, int)
+    def setLlmScoreRangePercent(self, minimum: int, maximum: int) -> None:  # noqa: N802
+        if minimum < -1 or not 0 <= maximum <= 100 or minimum > maximum:
+            raise ValueError("IA score bounds must be ordered and between 0 and 100 %")
+        if [minimum, maximum] == self.llmScoreRangePercent:
+            return
+        minimum_changed = minimum != self._minimum_llm_score_percent
+        self._minimum_llm_score_percent = minimum
+        self._maximum_llm_score_percent = maximum
+        self.llmScoreRangePercentChanged.emit()
+        if minimum_changed:
             self.minimumLlmScorePercentChanged.emit()
-            if hasattr(self.service, "set_minimum_llm_score_percent"):
-                self._mutate(self.service.set_minimum_llm_score_percent, value)
+        if hasattr(self.service, "set_llm_score_range_percent"):
+            self._mutate(self.service.set_llm_score_range_percent, minimum, maximum)
+        elif maximum == 100 and hasattr(self.service, "set_minimum_llm_score_percent"):
+            self._mutate(self.service.set_minimum_llm_score_percent, minimum)
+
+    def _job_score_filters(self, status: str) -> dict[str, float | None]:
+        if status not in SCORE_FILTER_STATUSES:
+            return {"min_llm_score": None, "max_llm_score": None}
+        minimum = self._minimum_llm_score_percent
+        maximum = getattr(self, "_maximum_llm_score_percent", 100)
+        return {
+            "min_llm_score": minimum / 100 if minimum >= 0 else None,
+            "max_llm_score": maximum / 100 if maximum < 100 else None,
+        }
 
     @Slot()
     def refreshAll(self) -> None:  # noqa: N802
@@ -922,11 +954,7 @@ class DesktopBridge(QObject):
         self._job_filter_disposition = filter_disposition if status == JobStatus.SCRAPED else ""
         self._job_archive_origin = archive_origin if status == JobStatus.ARCHIVED else ""
         self._job_mission_relation = mission_relation if status == JobStatus.ANALYZED else ""
-        min_score_percent = (
-            self._minimum_llm_score_percent
-            if status in {JobStatus.ANALYZED, JobStatus.READY_FOR_FORM_SUBMISSION, JobStatus.SENT}
-            else -1
-        )
+        score_filters = self._job_score_filters(status)
         duplicates_only = (
             self._duplicate_pending_only if status == JobStatus.DUPLICATE_REVIEW else False
         )
@@ -937,7 +965,7 @@ class DesktopBridge(QObject):
             sort_ascending,
             duplicates_only,
             self._job_filter_disposition,
-            min_score_percent,
+            score_filters,
             page,
             self._job_archive_origin,
             self._job_mission_relation,
@@ -963,7 +991,7 @@ class DesktopBridge(QObject):
             filter_disposition=self._job_filter_disposition,
             archive_origin=self._job_archive_origin,
             mission_relation=self._job_mission_relation,
-            min_llm_score=None if min_score_percent < 0 else min_score_percent / 100,
+            **score_filters,
         )
         paged = status != JobStatus.DUPLICATE_REVIEW and hasattr(self.service, "list_jobs_page")
         self._start_read(
@@ -1045,29 +1073,22 @@ class DesktopBridge(QObject):
         """Resolve the current filter across every page on a worker thread."""
         if self._selection_loading or self.shutdownRequested:
             return
-        query = (
-            self._job_search, self._job_status, self._job_sort_key,
-            self._job_sort_ascending, self._job_filter_disposition,
-            self._minimum_llm_score_percent
-            if self._job_status in {JobStatus.ANALYZED, JobStatus.READY_FOR_FORM_SUBMISSION, JobStatus.SENT}
-            else -1,
-            self._job_archive_origin,
-            getattr(self, "_job_mission_relation", ""),
-        )
+        def matching_filters():
+            return dict(
+                search=self._job_search, status=self._job_status or None,
+                sort_key=self._job_sort_key, sort_ascending=self._job_sort_ascending,
+                filter_disposition=self._job_filter_disposition,
+                archive_origin=self._job_archive_origin,
+                mission_relation=getattr(self, "_job_mission_relation", ""),
+                **self._job_score_filters(self._job_status),
+            )
+
+        filters = matching_filters()
         self._selection_loading = True
         self.selectionLoadingChanged.emit()
 
         def loaded(rows):
-            current = (
-                self._job_search, self._job_status, self._job_sort_key,
-                self._job_sort_ascending, self._job_filter_disposition,
-                self._minimum_llm_score_percent
-                if self._job_status in {JobStatus.ANALYZED, JobStatus.READY_FOR_FORM_SUBMISSION, JobStatus.SENT}
-                else -1,
-                self._job_archive_origin,
-                getattr(self, "_job_mission_relation", ""),
-            )
-            if query == current:
+            if filters == matching_filters():
                 self.allMatchingJobsReady.emit([
                     {
                         "id": row.id,
@@ -1085,11 +1106,7 @@ class DesktopBridge(QObject):
 
         self._start_read(
             "all_matching_jobs", self.service.list_jobs,
-            search=query[0], status=query[1] or None, sort_key=query[2],
-            sort_ascending=query[3], filter_disposition=query[4],
-            archive_origin=query[6],
-            mission_relation=query[7],
-            min_llm_score=None if query[5] < 0 else query[5] / 100,
+            **filters,
             on_success=loaded, on_finished=finished,
         )
 
@@ -1119,12 +1136,11 @@ class DesktopBridge(QObject):
             self.service, "job_page_for"
         ):
             displayed = getattr(self, "_displayed_jobs_query", None)
+            score_filters = self._job_score_filters(self._job_status)
             current = (
                 self._job_search, self._job_status, self._job_sort_key,
                 self._job_sort_ascending, False, self._job_filter_disposition,
-                self._minimum_llm_score_percent
-                if self._job_status in {JobStatus.ANALYZED, JobStatus.READY_FOR_FORM_SUBMISSION, JobStatus.SENT}
-                else -1,
+                score_filters,
                 0, self._job_archive_origin,
                 getattr(self, "_job_mission_relation", ""),
             )
@@ -1140,11 +1156,7 @@ class DesktopBridge(QObject):
                     filter_disposition=self._job_filter_disposition,
                     archive_origin=self._job_archive_origin,
                     mission_relation=getattr(self, "_job_mission_relation", ""),
-                    min_llm_score=(
-                        self._minimum_llm_score_percent / 100
-                        if self._job_status in {JobStatus.ANALYZED, JobStatus.READY_FOR_FORM_SUBMISSION, JobStatus.SENT}
-                        and self._minimum_llm_score_percent >= 0 else None
-                    ),
+                    **score_filters,
                     page_size=self._jobs_page_size,
                     on_success=lambda page: self._selected_job_page_found(
                         job_id, page, requested_query,
@@ -1460,7 +1472,13 @@ class DesktopBridge(QObject):
             intent.set()
         self._shortlist_intents.clear()
         self._long_queue.clear()
+        queued_deletion = any(
+            fn == getattr(self.service, "delete_offers", None)
+            for fn, *_ in self._maintenance_mutations
+        )
         self._maintenance_mutations.clear()
+        if queued_deletion:
+            self._set_offer_selection_mutating(False)
         self._long_keys = {task["key"] for task in self._active_tasks.values()}
         self.busyChanged.emit()
         self._update_shortlist_pending()
@@ -1800,10 +1818,7 @@ class DesktopBridge(QObject):
             filter_disposition=self._job_filter_disposition,
             archive_origin=self._job_archive_origin,
             mission_relation=getattr(self, "_job_mission_relation", ""),
-            min_llm_score=(self._minimum_llm_score_percent / 100
-                           if self._job_status in {JobStatus.ANALYZED,
-                                                  JobStatus.READY_FOR_FORM_SUBMISSION, JobStatus.SENT}
-                           and self._minimum_llm_score_percent >= 0 else None),
+            **self._job_score_filters(self._job_status),
         )
 
         def perform():
@@ -1873,6 +1888,80 @@ class DesktopBridge(QObject):
             ),
         )
 
+    @Property(bool, notify=offerSelectionMutatingChanged)
+    def offerSelectionMutating(self):  # noqa: N802
+        return self._offer_selection_mutating
+
+    def _set_offer_selection_mutating(self, mutating: bool) -> None:
+        self._offer_selection_mutating = mutating
+        self.offerSelectionMutatingChanged.emit()
+
+    @Slot("QVariantList", str)
+    def archiveSelectedOffers(self, job_ids: list[Any], status: str) -> None:  # noqa: N802
+        def archived(ids):
+            self.offersArchived.emit(ids)
+            if self._selected_job_id in ids and self._job_status == status:
+                self.selectJob(0)
+            self._operation_done(_count_text(len(ids), "offre archivée", "offres archivées"), "")
+
+        self._mutate_offer_selection(self.service.archive_offers, job_ids, status, archived)
+
+    @Slot("QVariantList", str)
+    def deleteSelectedOffers(self, job_ids: list[Any], status: str) -> None:  # noqa: N802
+        def deleted(result):
+            self._notify_offers_deleted(result)
+            if self._selected_job_id in result.job_ids:
+                self.selectJob(0)
+            if self._analysis_offer_controller.selected_id in result.job_ids:
+                self._analysis_offer_controller.select(0)
+            if status == JobStatus.SCRAPED:
+                self._analysis_controller.refresh(sync=False)
+            title = _count_text(len(result.job_ids), "offre supprimée", "offres supprimées")
+            if result.files_removed:
+                self._operation_done(title, "")
+            else:
+                self._refresh_workflow()
+                self.toastRequested.emit(
+                    title,
+                    "Certains fichiers restent à effacer. Élan réessaiera au prochain démarrage.",
+                    "warning",
+                )
+
+        self._mutate_offer_selection(
+            self.service.delete_offers, job_ids, status, deleted, requires_maintenance=True,
+        )
+
+    def _mutate_offer_selection(self, operation, job_ids, status, on_success, *,
+                                requires_maintenance=False):
+        if self.shutdownRequested or self._offer_selection_mutating or self._analysis_archiving:
+            return
+        ids = self._job_ids(job_ids)
+        if not ids:
+            return
+        self._set_offer_selection_mutating(True)
+
+        def saved(result):
+            try:
+                on_success(result)
+            finally:
+                self._set_offer_selection_mutating(False)
+
+        def failed(message, trace):
+            self._set_offer_selection_mutating(False)
+            self._task_error(message, trace)
+
+        self._mutate(
+            operation, ids, status, on_success=saved, on_error=failed,
+            requires_maintenance=requires_maintenance,
+        )
+
+    def _notify_offers_deleted(self, result):
+        for application_id in result.application_ids:
+            self._notes_epochs[application_id] = self._notes_epochs.get(application_id, 0) + 1
+            self._notes_failures.pop(application_id, None)
+            self._notes_latest.pop(application_id, None)
+        self.offersDeleted.emit(list(result.job_ids), list(result.application_ids))
+
     @Slot(int)
     def deleteReadyOffer(self, job_id: int) -> None:  # noqa: N802
         self._delete_offer_from_jobs(job_id, self.service.delete_ready_offer, has_dossier=True)
@@ -1883,11 +1972,7 @@ class DesktopBridge(QObject):
 
     def _delete_offer_from_jobs(self, job_id: int, fn, *, has_dossier: bool) -> None:
         def deleted(result):
-            for application_id in result.application_ids:
-                self._notes_epochs[application_id] = self._notes_epochs.get(application_id, 0) + 1
-                self._notes_failures.pop(application_id, None)
-                self._notes_latest.pop(application_id, None)
-            self.offersDeleted.emit(list(result.job_ids), list(result.application_ids))
+            self._notify_offers_deleted(result)
             if getattr(self, "_selected_job_id", 0) in result.job_ids:
                 self.selectJob(0)
             if result.files_removed:
@@ -1910,7 +1995,7 @@ class DesktopBridge(QObject):
     @Slot(int)
     def deleteAnalysisOffer(self, job_id: int) -> None:  # noqa: N802
         def deleted(result):
-            self.offersDeleted.emit(list(result.job_ids), [])
+            self._notify_offers_deleted(result)
             if self._analysis_offer_controller.selected_id in result.job_ids:
                 self._analysis_offer_controller.select(0)
             self._analysis_controller.refresh(sync=False)

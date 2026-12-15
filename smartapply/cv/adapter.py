@@ -6,8 +6,9 @@ import re
 
 from smartapply.config import get_llm_settings
 from smartapply.cv.assembly import assemble_cv
-from smartapply.cv.certificate_selection import certificate_policy_errors
+from smartapply.cv.certificate_selection import MAX_CERTIFICATES, certificate_policy_errors
 from smartapply.cv.project_selection import (
+    MAX_PROJECTS,
     MIN_PROJECTS,
     repair_project_evidence,
     selectable_project_capacity,
@@ -107,14 +108,15 @@ class CvAdapter:
                     "\n\nThe previous CV selection violated these rules:\n- "
                     + "\n- ".join(errors)
                     + "\nRegenerate the complete CV selection, without a summary, "
-                    "using 3 or 4 unique eligible projects and zero to two relevant certificates."
+                    f"using exactly {MAX_PROJECTS} unique eligible projects and "
+                    f"0 to {MAX_CERTIFICATES} relevant certificates."
                 )
             else:
                 prompt += (
                     "\n\nThe previous personalization violated project selection rules:\n- "
                     + "\n- ".join(errors)
                     + "\nRegenerate the complete CV selection, without a summary, "
-                    "using 3 or 4 unique eligible projects and grounded reasons. "
+                    f"using exactly {MAX_PROJECTS} unique eligible projects and grounded reasons. "
                     "Prefer direct matches, then the strongest primary projects with "
                     "honest transferable relevance. Never invent a direct specialty match."
                 )

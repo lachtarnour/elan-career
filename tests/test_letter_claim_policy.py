@@ -40,7 +40,10 @@ def _cv(profile: Profile, *, project_ids: tuple[str, ...] = ()) -> AdaptedCV:
 def _letter(first_paragraph: str) -> MotivationLetter:
     return MotivationLetter(
         subject="Application",
-        body=f"{first_paragraph}\n\nI value clear communication.\n\nThank you for your time.",
+        body=(
+            f"{first_paragraph}\n\nI value clear communication.\n\n"
+            "I would like to contribute to the work of the team.\n\nThank you for your time."
+        ),
     )
 
 
@@ -100,7 +103,7 @@ def test_short_length_and_paragraph_guards_remain() -> None:
     )
 
     assert "letter_too_short:2" in result.warnings
-    assert "letter_not_3_paragraphs:1" in result.warnings
+    assert "letter_not_4_paragraphs:1" in result.warnings
 
 
 def test_maximum_length_guard_remains() -> None:
@@ -117,15 +120,15 @@ def test_maximum_length_guard_remains() -> None:
 @pytest.mark.parametrize(
     ("word_count", "warnings"),
     [
-        (179, ["letter_too_short:179"]),
-        (180, []),
-        (240, []),
-        (241, ["letter_too_long:241"]),
+        (219, ["letter_too_short:219"]),
+        (220, []),
+        (280, []),
+        (281, ["letter_too_long:281"]),
     ],
 )
 def test_default_letter_length_boundaries(word_count: int, warnings: list[str]) -> None:
     profile = get_profile()
-    paragraphs = [" ".join(["context"] * count) for count in (60, 60, word_count - 120)]
+    paragraphs = [" ".join(["context"] * count) for count in (30, 45, 55, word_count - 130)]
     result = MotivationLetterValidator(profile).validate(
         MotivationLetter(subject="Application", body="\n\n".join(paragraphs)),
         cv=_cv(profile),
@@ -207,6 +210,7 @@ def test_unselected_project_guard_remains() -> None:
     [
         (
             "en",
+            "I am applying for the Data Scientist role in your team.\n\n"
             "I want to join your team because the advertised focus on making public "
             "services accessible gives this position a purpose that matters to me.\n\n"
             "Working alongside the people who use the service would help me understand "
@@ -216,6 +220,7 @@ def test_unselected_project_guard_remains() -> None:
         ),
         (
             "fr",
+            "Je vous adresse ma candidature pour le poste de Data Scientist.\n\n"
             "Je souhaite rejoindre votre équipe car la mission annoncée, rendre les "
             "services publics plus accessibles, donne un sens concret à ce poste.\n\n"
             "La proximité avec les usagers me motive : je souhaite comprendre leurs "

@@ -715,18 +715,30 @@ def test_conflicting_analysis_remains_identified_as_derived_not_company_evidence
 
 
 def test_letter_purpose_is_shared_between_generation_and_review(source_documents):
+    from smartapply.config import get_settings
     from smartapply.cv.motivation_validator import MotivationLetterValidator
 
     context = build_document_context(**source_documents)
     rules = context["letter_style"]
     validator = MotivationLetterValidator(source_documents["profile"])
+    assert rules["paragraphs"] == 4
+    assert "first paragraph" in rules["introduction"]
+    assert "second paragraph" in rules["opening"]
+    assert context["candidate_identity"]["declared_experience"] == get_settings().declared_experience
+    writer_prompt = application_texts.build_system_prompt()
+    assert "four prose paragraphs" in writer_prompt
+    assert "220-280 word range" in writer_prompt
+    assert "220-280 words in four paragraphs" in MotivationLetter.model_fields["body"].description
+    assert "The first paragraph follows letter_style.introduction" in (
+        document_review.build_system_prompt()
+    )
     assert (
         (rules["min_words"], rules["max_words"])
         == (
             validator.min_words,
             validator.max_words,
         )
-        == (180, 240)
+        == (220, 280)
     )
 
 

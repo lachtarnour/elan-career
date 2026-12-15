@@ -7,7 +7,12 @@ from datetime import date
 
 from smartapply.llm.prompts.document_context import build_document_context
 from smartapply.llm.prompts.loader import load_prompt, render_prompt
-from smartapply.llm.schemas import AssembledCV, JobAnalysis
+from smartapply.llm.schemas import (
+    DEFAULT_LETTER_MAX_WORDS,
+    DEFAULT_LETTER_MIN_WORDS,
+    AssembledCV,
+    JobAnalysis,
+)
 from smartapply.profile import Profile
 
 
@@ -16,6 +21,8 @@ def build_system_prompt() -> str:
     return render_prompt(
         "application_texts/system.j2",
         summary_rules=load_prompt("cv_adaptation/summary_rules.j2"),
+        min_words=DEFAULT_LETTER_MIN_WORDS,
+        max_words=DEFAULT_LETTER_MAX_WORDS,
     )
 
 

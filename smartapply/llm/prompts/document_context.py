@@ -11,8 +11,15 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
+from smartapply.config import get_settings
 from smartapply.llm.prompts.loader import load_prompt
-from smartapply.llm.schemas import AdaptedCV, AssembledCV, JobAnalysis
+from smartapply.llm.schemas import (
+    DEFAULT_LETTER_MAX_WORDS,
+    DEFAULT_LETTER_MIN_WORDS,
+    AdaptedCV,
+    AssembledCV,
+    JobAnalysis,
+)
 from smartapply.profile import Bullet, Profile
 
 _CONTEXT_SOURCE_IDS = {
@@ -118,6 +125,7 @@ def build_document_context(
         "candidate_identity": {
             "source_id": "profile:identity",
             "data": profile.identity.model_dump(mode="json"),
+            "declared_experience": get_settings().declared_experience,
         },
         "declared_skills": {
             "source_id": "profile:declared_skills",
@@ -187,15 +195,22 @@ def build_document_context(
         "letter_style": {
             "source_id": "style:letter",
             "body_scope": (
-                "The voice, opening, tone, audience, accessibility, paragraphs, word limits, "
+                "The voice, introduction, opening, tone, audience, accessibility, paragraphs, word limits, "
                 "concision, purpose, career_examples and personalization below apply only "
                 "to motivation_letter_body (body in MotivationLetter), never to the subject."
             ),
             "voice": "first person: je in French, I in English",
+            "introduction": (
+                "In the first paragraph, present the candidate in two concise sentences. "
+                "Use their relevant degree and institution from education and their declared "
+                "experience duration when available, then name the target role. A duration "
+                "that combines work and internships is total experience."
+            ),
             "opening": (
-                "In the first sentence, connect a precise aspect of the role or organization's "
-                "activity to the candidate's interest or supported background. Avoid "
-                "administrative openings, compliments and merely restating the advertisement."
+                "In the first sentence of the second paragraph, connect a precise aspect of "
+                "the role or organization's activity to the candidate's interest or supported "
+                "background. Avoid administrative openings, compliments and merely restating "
+                "the advertisement."
             ),
             "tone": (
                 "Professional, warm and restrained, with short sentences and direct verbs. "
@@ -216,9 +231,9 @@ def build_document_context(
                 "an explanation of every acronym. The number and detail of examples remain "
                 "freely chosen within the letter's overall length."
             ),
-            "paragraphs": 3,
-            "min_words": 180,
-            "max_words": 240,
+            "paragraphs": 4,
+            "min_words": DEFAULT_LETTER_MIN_WORDS,
+            "max_words": DEFAULT_LETTER_MAX_WORDS,
             "concision": (
                 "Keep the letter short and complete. Each sentence should add a specific "
                 "motivation, a concrete candidate fact or a prospective contribution. Do not "

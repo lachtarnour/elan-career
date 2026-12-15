@@ -12,7 +12,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import TypedDict
 
-from smartapply.cv.motivation_validator import (
+from smartapply.llm.schemas import (
     DEFAULT_LETTER_MAX_WORDS,
     DEFAULT_LETTER_MIN_WORDS,
 )
@@ -196,28 +196,34 @@ def _point(key: str, label: str, detail: str, priority: int) -> _Candidate:
 def _objective_point(value: str, priority: int) -> _Candidate | None:
     if value.startswith("letter_too_long:"):
         words = _count(value, "letter_too_long:")
-        detail = (
-            f"La lettre compte {words} mots ; la limite est de {DEFAULT_LETTER_MAX_WORDS}. "
-            "Raccourcissez-la avant l’envoi."
-            if words is not None
-            else "La lettre dépasse la longueur prévue. Raccourcissez-la avant l’envoi."
-        )
+        if words is None:
+            detail = "La lettre dépasse la longueur prévue. Raccourcissez-la avant l’envoi."
+        elif words <= DEFAULT_LETTER_MAX_WORDS:
+            detail = f"La lettre comptait {words} mots lors du contrôle de longueur précédent."
+            return _point("letter_length", "Ancien contrôle de la lettre", detail, priority)
+        else:
+            detail = (
+                f"La lettre compte {words} mots. La limite est de {DEFAULT_LETTER_MAX_WORDS}. "
+                "Raccourcissez-la avant l’envoi."
+            )
         return _point("letter_length", "Lettre trop longue", detail, priority)
     if value.startswith("letter_too_short:"):
         words = _count(value, "letter_too_short:")
         detail = (
-            f"La lettre compte {words} mots ; {DEFAULT_LETTER_MIN_WORDS} sont attendus au minimum. "
+            f"La lettre compte {words} mots. Le minimum est de {DEFAULT_LETTER_MIN_WORDS}. "
             "Complétez-la avant l’envoi."
             if words is not None
             else "La lettre est plus courte que prévu. Complétez-la avant l’envoi."
         )
         return _point("letter_min_length", "Lettre trop courte", detail, priority)
-    if value.startswith("letter_not_3_paragraphs:"):
-        paragraphs = _count(value, "letter_not_3_paragraphs:")
+    paragraph_issue = re.match(r"^letter_not_([34])_paragraphs:", value)
+    if paragraph_issue:
+        expected = paragraph_issue.group(1)
+        paragraphs = _count(value, paragraph_issue.group(0))
         detail = (
-            f"La lettre compte {paragraphs} paragraphes ; 3 sont attendus. Vérifiez sa structure."
+            f"La lettre compte {paragraphs} paragraphes. La structure attendue en comporte {expected}."
             if paragraphs is not None
-            else "La lettre doit comporter 3 paragraphes. Vérifiez sa structure."
+            else f"La lettre doit comporter {expected} paragraphes. Vérifiez sa structure."
         )
         return _point("letter_paragraphs", "Structure de la lettre", detail, priority)
     if value == "cv_title_not_offer_anchored":
@@ -278,6 +284,15 @@ def _objective_point(value: str, priority: int) -> _Candidate | None:
             "Un passage utilise une écriture inattendue. Relisez la lettre.",
             priority,
         )
+    if value.startswith("cv_pdf_pages:"):
+        pages = _count(value, "cv_pdf_pages:")
+        if pages is not None and pages > 1:
+            return _point(
+                "cv_pdf_pages",
+                "Pagination du CV à vérifier",
+                f"Le PDF compte {pages} pages après ajustement des marges. Vérifiez le CV avant l’envoi.",
+                priority,
+            )
     if value.startswith("pdf_generation_skipped:"):
         return _point(
             "pdf_generation",

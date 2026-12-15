@@ -12,6 +12,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 _strict = ConfigDict(extra="forbid")
+DEFAULT_LETTER_MIN_WORDS = 220
+DEFAULT_LETTER_MAX_WORDS = 280
 
 
 class OfferAnalysis(BaseModel):
@@ -363,14 +365,14 @@ class CVSelection(BaseModel):
     # Freeze the selected content before the second call writes any summary.
     selected_project_ids: list[str] = Field(
         description=(
-            "3 or 4 unique profile project IDs in display order for new generation. "
+            "Exactly 3 unique profile project IDs in order of relevance for new generation. "
             "Choose the strongest direct matches, then primary projects with the best "
             "transferable strengths. At most one specialized project with explicit offer "
             "evidence and complementary value. Never select disabled projects or invent fit."
         )
     )
     selected_certificate_ids: list[str] = Field(
-        description="Zero to two unique profile certificate IDs, in CV display order. Select only certificates relevant to the offer."
+        description="Zero to three unique profile certificate IDs, in CV display order. Select only certificates relevant to the offer."
     )
     project_selection_reasons: list[ProjectSelectionReason] = Field(
         default_factory=list,
@@ -448,9 +450,11 @@ class MotivationLetter(BaseModel):
     subject: str = Field(description="Motivation letter subject line")
     body: str = Field(
         description=(
-            "180-240 words in three paragraphs, centered on why the candidate wants "
-            "to join this organization and work on this role's priorities. Open with a "
-            "specific reason for applying, using short, direct, professional sentences. "
+            f"{DEFAULT_LETTER_MIN_WORDS}-{DEFAULT_LETTER_MAX_WORDS} words in four paragraphs, "
+            "centered on why the candidate wants to join this organization and work on "
+            "this role's priorities. Introduce the candidate and name the target role in "
+            "the first paragraph. Open the second with a specific reason for applying, "
+            "using short, direct, professional sentences. "
             "Connect motivation and prospective contribution using reliable offer context "
             "and relevant projects or experiences "
             "when useful, with freely chosen examples and detail within the overall length, "

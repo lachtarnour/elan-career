@@ -21,7 +21,15 @@
 
     @page {
       size: A4;
+      {% if print_fit == 'narrow' %}
+      margin: 8mm 11mm;
+      {% elif print_fit == 'tight_spacing' %}
+      margin: 6mm;
+      {% elif print_fit %}
+      margin: 7mm 9mm;
+      {% else %}
       margin: 10.5mm 13.5mm 9.5mm 13.5mm;
+      {% endif %}
     }
 
     * {
@@ -60,14 +68,13 @@
     }
 
     body.cv-very-airy {
-      --body-size: 10.1pt;
+      --body-size: 11pt;
       --line-height: 1.48;
       --summary-line-height: 1.44;
       --section-gap: 15px;
       --section-title-gap: 7px;
       --entry-gap: 16px;
       --entry-title-gap: 7px;
-      --certificate-gap: 7px;
       --bullet-gap: 7.5px;
       --section-justify: space-between;
     }
@@ -80,20 +87,18 @@
       --section-title-gap: 7px;
       --entry-gap: 14px;
       --entry-title-gap: 6px;
-      --certificate-gap: 6px;
       --bullet-gap: 7.5px;
       --section-justify: space-between;
     }
 
     body.cv-balanced {
       --body-size: 9.5pt;
-      --line-height: 1.36;
+      --line-height: 1.40;
       --summary-line-height: 1.36;
       --section-gap: 13.5px;
       --section-title-gap: 6px;
       --entry-gap: 12px;
       --entry-title-gap: 5px;
-      --certificate-gap: 5px;
       --bullet-gap: 6px;
       --section-justify: space-between;
     }
@@ -107,7 +112,6 @@
       --section-title-gap: 5px;
       --entry-gap: 10px;
       --entry-title-gap: 4px;
-      --certificate-gap: 4px;
       --bullet-gap: 4.5px;
       --section-justify: space-between;
     }
@@ -120,9 +124,19 @@
       --section-title-gap: 4px;
       --entry-gap: 8px;
       --entry-title-gap: 3px;
-      --certificate-gap: 3px;
       --bullet-gap: 3px;
       --section-justify: space-between;
+      {% if print_fit %}
+      min-height: 0;
+      --section-justify: flex-start;
+      {% endif %}
+      {% if print_fit in ('balanced_spacing', 'tight_spacing') %}
+      --line-height: {{ '1.30' if print_fit == 'balanced_spacing' else '1.28' }};
+      --summary-line-height: 1.3;
+      --entry-gap: 6px;
+      --section-gap: {{ '6px' if print_fit == 'balanced_spacing' else '4px' }};
+      --bullet-gap: 2px;
+      {% endif %}
     }
 
     a {
@@ -217,6 +231,10 @@
       overflow-wrap: anywhere;
     }
 
+    .contact-item--joined {
+      white-space: nowrap;
+    }
+
     .contact a {
       color: inherit;
     }
@@ -225,7 +243,7 @@
       flex: 1 1 auto;
       display: flex;
       flex-direction: column;
-      gap: var(--section-gap);
+      gap: max({{ '7px' if print_fit == 'tight_spacing' else '9px' }}, var(--section-gap));
       justify-content: var(--section-justify);
     }
 
@@ -345,11 +363,7 @@
     }
 
     .certificates p {
-      margin: 0 0 var(--certificate-gap) 0;
-    }
-
-    .certificates p:last-child {
-      margin-bottom: 0;
+      margin: 0;
     }
 
     .language-row {
@@ -442,8 +456,13 @@
         <p class="summary">{{ adapted.professional_summary }}</p>
       </div>
       <p class="contact">
-        {% for item in contact_items -%}
-        <span class="contact-item">{% if item.href %}<a{% if item.kind != "website" %} class="underlined-link"{% endif %} href="{{ item.href }}">{{ item.label }}</a>{% else %}{{ item.label }}{% endif %}</span>
+        {% for row in contact_rows -%}
+        <span class="contact-item{% if row|length > 1 %} contact-item--joined{% endif %}">
+          {%- for item in row -%}
+            {% if not loop.first %} | {% endif %}
+            {%- if item.href %}<a{% if item.kind != "website" %} class="underlined-link"{% endif %} href="{{ item.href }}">{{ item.label }}</a>{% else %}{{ item.label }}{% endif -%}
+          {%- endfor -%}
+        </span>
         {%- endfor %}
       </p>
     </div>
@@ -504,7 +523,7 @@
     {% for project in projects %}
     <p class="project-row">
       <strong>{% if project.url %}<a class="name-link" href="{{ project.url }}">{{ project.name }}</a>{% else %}{{ project.name }}{% endif %}</strong>
-      &nbsp;{{ project.description }}
+      &nbsp;{{ project.description }}{% if project.demo_url %} <a href="{{ project.demo_url }}">View the demo</a>{% endif %}
     </p>
     {% endfor %}
   </section>
@@ -524,9 +543,12 @@
   {% if certificates %}
   <section class="section certificates">
     <h2 class="section-title">Certificates</h2>
-    {% for certificate in certificates %}
-    <p><strong>{% if certificate.url %}<a class="name-link" href="{{ certificate.url }}">{{ certificate.name }}</a>{% else %}{{ certificate.name }}{% endif %}</strong> &mdash; {{ certificate.issuer }}{% if certificate.description %} &mdash; <span class="muted">{{ certificate.description }}</span>{% endif %}</p>
-    {% endfor %}
+    <p>
+      {% for certificate in certificates %}
+        {% if not loop.first %} | {% endif %}
+        <strong>{% if certificate.url %}<a class="name-link" href="{{ certificate.url }}">{{ certificate.name }}</a>{% else %}{{ certificate.name }}{% endif %}</strong>
+      {% endfor %}
+    </p>
   </section>
   {% endif %}
   </div>

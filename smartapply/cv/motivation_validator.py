@@ -7,6 +7,7 @@ import re
 from smartapply.cv.text_hygiene import evidence_metadata_warnings
 from smartapply.cv.validator import ValidationResult
 from smartapply.llm import AdaptedCV, JobAnalysis, MotivationLetter
+from smartapply.llm.schemas import DEFAULT_LETTER_MAX_WORDS, DEFAULT_LETTER_MIN_WORDS
 from smartapply.profile import Profile
 
 _FOREIGN_SCRIPT_RANGES = {
@@ -16,10 +17,6 @@ _FOREIGN_SCRIPT_RANGES = {
     "hebrew": r"\u0590-\u05FF",
     "cjk": r"\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF",
 }
-
-DEFAULT_LETTER_MIN_WORDS = 180
-DEFAULT_LETTER_MAX_WORDS = 240
-
 
 def _normalize(text: str) -> str:
     return " ".join((text or "").lower().split())
@@ -130,8 +127,8 @@ class MotivationLetterValidator:
             errors.append(f"foreign_script_in_letter:{label}")
 
         paragraph_count = _paragraph_count(letter.body)
-        if paragraph_count != 3:
-            warnings.append(f"letter_not_3_paragraphs:{paragraph_count}")
+        if paragraph_count != 4:
+            warnings.append(f"letter_not_4_paragraphs:{paragraph_count}")
 
         count = _word_count(letter.body)
         min_words = self.min_words

@@ -6,7 +6,7 @@ from collections import Counter
 
 from smartapply.profile import Certificate, Profile
 
-MAX_CERTIFICATES = 2
+MAX_CERTIFICATES = 3
 
 
 def certificate_policy_errors(selected_ids: list[str] | None, profile: Profile) -> list[str]:

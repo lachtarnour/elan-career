@@ -39,6 +39,7 @@ Item {
     readonly property string error: AppBridge.analysisWorkspaceError || ""
     readonly property bool controlsEnabled: (!loading || immediateRunning)
         && !AppBridge.shutdownRequested && !AppBridge.analysisArchiving
+        && !AppBridge.offerSelectionMutating
     readonly property var busyJobIdsSnapshot: {
         var ids = AppBridge.busyJobIds || []
         return ids.slice()
@@ -428,76 +429,72 @@ Item {
                         onClicked: AppBridge.refreshAnalysisWorkspace()
                     }
                 }
-                Rectangle {
+                OfferSelectionBar {
                     objectName: "analysisSelectionBar"
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 48
-                    radius: 13
-                    color: !root.viewingLot && root.selectedIds.length > 0 ? "#252039" : Theme.surfaceMuted
-                    border.color: !root.viewingLot && root.selectedIds.length > 0 ? Theme.accentLine : Theme.line
-                    Rectangle { visible: !root.viewingLot && root.selectedIds.length > 0; anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter; width: 3; height: 24; radius: 2; color: Theme.accentBright }
-                    Text {
-                        visible: root.viewingLot || root.selectedIds.length === 0
-                        anchors.left: parent.left
-                        anchors.leftMargin: 14
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: root.loading ? "Chargement des offres…"
-                            : root.filteredCandidates.length + (root.filteredCandidates.length === 1 ? " offre" : " offres")
-                        color: Theme.inkMuted
-                        font.pixelSize: 11
+                    selectedCount: root.viewingLot ? 0 : root.selectedIds.length
+                    emptyText: root.loading ? "Chargement des offres…"
+                        : root.filteredCandidates.length + (root.filteredCandidates.length === 1 ? " offre" : " offres")
+                    AppButton {
+                        objectName: "analysisClearSelection"
+                        text: "Effacer"
+                        iconSource: Theme.icon("x")
+                        refined: true
+                        quiet: true
+                        iconSize: 13
+                        fontPixelSize: 11
+                        implicitHeight: 30
+                        onClicked: root.selectedOffers = ({})
                     }
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 12
-                        anchors.rightMargin: 8
-                        spacing: 8
-                        visible: !root.viewingLot && root.selectedIds.length > 0
-                        Rectangle {
-                            Layout.preferredWidth: 28; Layout.preferredHeight: 28; radius: 9
-                            color: Theme.accentSoft; border.color: Theme.accentLine
-                            Text { anchors.centerIn: parent; text: root.selectedIds.length > 999 ? "999+" : root.selectedIds.length; color: Theme.accentDark; font.pixelSize: 11; font.weight: Font.Bold }
+                    AppButton {
+                        objectName: "analysisArchiveSelectionAction"
+                        text: AppBridge.analysisArchiving ? "Archivage…" : "Archiver (" + root.selectedIds.length + ")"
+                        iconSource: Theme.icon("archive")
+                        kind: "warning"
+                        refined: true
+                        iconSize: 13
+                        fontPixelSize: 11
+                        implicitHeight: 30
+                        enabled: !root.viewingLot && root.selectedIds.length > 0 && root.selectedIds.every(root.canArchive)
+                        onClicked: root.confirmArchive(root.selectedIds)
+                    }
+                    AppButton {
+                        objectName: "analysisDeleteSelectionAction"
+                        text: "Supprimer (" + root.selectedIds.length + ")"
+                        iconSource: Theme.icon("trash")
+                        kind: "danger"
+                        refined: true
+                        iconSize: 13
+                        fontPixelSize: 11
+                        implicitHeight: 30
+                        enabled: !root.viewingLot && root.selectedIds.length > 0 && root.selectedIds.every(root.canDelete)
+                        onClicked: {
+                            deleteSelectionConfirm.ids = root.selectedIds.slice()
+                            deleteSelectionConfirm.open()
                         }
-                        Text {
-                            text: root.selectedIds.length === 1 ? "1 offre sélectionnée" : root.selectedIds.length + " offres sélectionnées"
-                            color: Theme.ink
-                            font.pixelSize: 12
-                            font.weight: Font.DemiBold
-                        }
-                        Item { Layout.fillWidth: true }
-                        AppButton {
-                            objectName: "analysisClearSelection"
-                            text: "Effacer"
-                            iconSource: Theme.icon("x")
-                            refined: true
-                            quiet: true
-                            iconSize: 13
-                            fontPixelSize: 11
-                            implicitHeight: 30
-                            onClicked: root.selectedOffers = ({})
-                        }
-                        AppButton {
-                            objectName: "analysisStartImmediateAction"
-                            text: "Immédiate (" + root.selectedIds.length + ")"
-                            iconSource: Theme.icon("plus")
-                            refined: true
-                            iconSize: 13
-                            fontPixelSize: 11
-                            implicitHeight: 30
-                            enabled: root.controlsEnabled && !root.loading && root.selectedIds.length > 0
-                            onClicked: root.startImmediate()
-                        }
-                        AppButton {
-                            objectName: "analysisStartBatchAction"
-                            text: "Batch (" + root.selectedIds.length + ")"
-                            iconSource: Theme.icon("analysis")
-                            kind: "primary"
-                            refined: true
-                            iconSize: 13
-                            fontPixelSize: 11
-                            implicitHeight: 30
-                            enabled: root.controlsEnabled && !root.loading && root.selectedIds.length > 0
-                            onClicked: root.startBatch()
-                        }
+                    }
+                    AppButton {
+                        objectName: "analysisStartImmediateAction"
+                        text: "Immédiate (" + root.selectedIds.length + ")"
+                        iconSource: Theme.icon("plus")
+                        refined: true
+                        iconSize: 13
+                        fontPixelSize: 11
+                        implicitHeight: 30
+                        enabled: root.controlsEnabled && !root.loading && root.selectedIds.length > 0
+                        onClicked: root.startImmediate()
+                    }
+                    AppButton {
+                        objectName: "analysisStartBatchAction"
+                        text: "Batch (" + root.selectedIds.length + ")"
+                        iconSource: Theme.icon("analysis")
+                        kind: "primary"
+                        refined: true
+                        iconSize: 13
+                        fontPixelSize: 11
+                        implicitHeight: 30
+                        enabled: root.controlsEnabled && !root.loading && root.selectedIds.length > 0
+                        onClicked: root.startBatch()
                     }
                 }
                 AnalysisOfferTable {
@@ -567,6 +564,7 @@ Item {
 
                 RowLayout {
                     objectName: "analysisActionBar"
+                    visible: root.selectedIds.length === 0 || root.immediateRunning
                     Layout.fillWidth: true
                     Layout.preferredHeight: 34
                     spacing: 10
@@ -582,30 +580,13 @@ Item {
                         Text {
                             objectName: "analysisCandidateCount"
                             Layout.fillWidth: true
-                            visible: root.selectedIds.length === 0 || root.immediateRunning
                             text: root.immediateRunning ? "Analyse immédiate en cours…"
-                                : !root.viewingLot && root.selectedIds.length > 0
-                                    ? root.selectedIds.length + (root.selectedIds.length === 1
-                                        ? " offre sélectionnée" : " offres sélectionnées")
-                                    : root.candidateTotal + (root.candidateTotal === 1
-                                        ? " offre affichée" : " offres affichées")
-                            color: root.selectedIds.length > 0 || root.immediateRunning
-                                ? Theme.ink : Theme.inkMuted
+                                : root.candidateTotal + (root.candidateTotal === 1
+                                    ? " offre affichée" : " offres affichées")
+                            color: root.immediateRunning ? Theme.ink : Theme.inkMuted
                             font.pixelSize: 12
                             font.weight: Font.Medium
                         }
-                    }
-                    AppButton {
-                        objectName: "analysisArchiveSelectionAction"
-                        visible: !root.viewingLot && root.selectedIds.length > 0
-                        text: AppBridge.analysisArchiving ? "Archivage…" : "Archiver (" + root.selectedIds.length + ")"
-                        iconSource: Theme.icon("archive")
-                        kind: "warning"
-                        refined: true
-                        fontPixelSize: 11
-                        implicitHeight: 32
-                        enabled: root.selectedIds.length > 0 && root.selectedIds.every(root.canArchive)
-                        onClicked: root.confirmArchive(root.selectedIds)
                     }
                 }
             }
@@ -750,6 +731,21 @@ Item {
         iconSource: Theme.icon("trash")
         confirmEnabled: root.canDelete(targetJobId)
         onAccepted: AppBridge.deleteAnalysisOffer(targetJobId)
+    }
+
+    ConfirmDialog {
+        id: deleteSelectionConfirm
+        objectName: "analysisDeleteSelectionConfirm"
+        property var ids: []
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        heading: "Supprimer " + ids.length + (ids.length === 1 ? " offre ?" : " offres ?")
+        message: "Les offres sélectionnées et leurs copies confirmées seront effacées définitivement."
+        confirmText: "Supprimer définitivement"
+        kind: "danger"
+        iconSource: Theme.icon("trash")
+        confirmEnabled: !root.viewingLot && ids.length > 0 && ids.every(root.canDelete)
+        onAccepted: if (confirmEnabled) AppBridge.deleteSelectedOffers(ids, "scraped")
     }
 
     ConfirmDialog {

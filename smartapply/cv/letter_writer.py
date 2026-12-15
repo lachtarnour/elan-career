@@ -38,7 +38,7 @@ OBJECTIVE_TEXT_WARNING_PREFIXES = (
     "summary_too_many_lines:",
     "letter_too_short:",
     "letter_too_long:",
-    "letter_not_3_paragraphs:",
+    "letter_not_4_paragraphs:",
 )
 
 

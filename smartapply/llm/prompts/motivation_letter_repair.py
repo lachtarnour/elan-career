@@ -6,13 +6,18 @@ import json
 from typing import Any
 
 from smartapply.llm import AdaptedCV, JobAnalysis, MotivationLetter
-from smartapply.llm.prompts.loader import load_prompt, render_prompt
+from smartapply.llm.prompts.loader import render_prompt
+from smartapply.llm.schemas import DEFAULT_LETTER_MAX_WORDS, DEFAULT_LETTER_MIN_WORDS
 from smartapply.profile import Profile
 
 
 def build_system_prompt() -> str:
     """Load the current instructions when preparing a request."""
-    return load_prompt("motivation_letter_repair/system.j2")
+    return render_prompt(
+        "motivation_letter_repair/system.j2",
+        min_words=DEFAULT_LETTER_MIN_WORDS,
+        max_words=DEFAULT_LETTER_MAX_WORDS,
+    )
 
 
 def _selected_evidence(profile: Profile, adapted_cv: AdaptedCV) -> dict[str, Any]:

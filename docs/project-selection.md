@@ -20,11 +20,10 @@ personnelle et reste dans le profil privé, sans identifiants codés dans le mot
 
 ## Parcours de génération
 
-L'appel de personnalisation choisit trois ou quatre projets distincts. Il retient d'abord les
+L'appel de personnalisation choisit exactement trois projets distincts. Il retient d'abord les
 meilleures correspondances directes, puis les projets prioritaires démontrant les
-compétences transférables les plus utiles pour compléter la sélection. Un quatrième
-projet est retenu s'il apporte une preuve distincte pour une exigence de l'offre. Il écrit
-ensuite un résumé fondé sur cette sélection. Chaque choix comporte une
+compétences transférables les plus utiles pour compléter la sélection. Le résumé
+est ensuite rédigé à partir de cette sélection. Chaque choix comporte une
 justification et un extrait exact des tâches, compétences demandées ou du texte de
 l'offre, y compris lorsque le lien repose sur des compétences transférables. La
 justification doit décrire ce lien honnêtement, sans inventer une expérience du
@@ -36,16 +35,16 @@ l'activer. Le minimum de trois n'autorise ni l'assouplissement de cette règle n
 la sélection de projets désactivés. Si le catalogue ne permet pas trois choix
 admissibles, la génération signale cette limite dans le dossier et continue.
 
-Le même appel choisit de zéro à deux certificats pertinents parmi les
+Le même appel choisit de zéro à trois certificats pertinents parmi les
 identifiants de `certificates.json`. Une liste vide signifie qu'aucun certificat
 n'améliore cette candidature. Le code signale les identifiants inconnus, les
-doublons et plus de deux choix, puis utilise la même sélection et le
-même ordre dans les exports HTML/PDF et DOCX. Aucun appel LLM supplémentaire
+doublons et plus de trois choix. Les exports HTML/PDF et DOCX affichent les
+noms retenus dans le même ordre, séparés par des barres verticales. Aucun appel LLM supplémentaire
 n'est ajouté. Les anciens snapshots, créés avant cette sélection, restent
 compatibles et continuent d'afficher les certificats historiques.
 
 Le modèle juge la pertinence et la complémentarité. Le code contrôle les
-identifiants, doublons, catégories, minimum de trois et maximum de quatre projets, la limite
+identifiants, doublons, catégories, nombre de projets, la limite
 de certificats, la présence des justifications et l'existence des extraits cités.
 Ce dernier contrôle ne prouve pas la pertinence sémantique d'une justification.
 Ces contrôles Python sont consultatifs : leurs résultats sont conservés dans le
@@ -63,22 +62,21 @@ Cette normalisation ne sert pas à localiser les passages à remplacer lors de
 la relecture, qui conserve ses contrôles exacts.
 
 Une sélection invalide déclenche une seule nouvelle tentative de personnalisation
-complète. Après cette correction, deux défauts de citation peuvent être réparés
+complète. Le modèle refait la sélection et fournit ses justifications. Après cette
+correction, deux défauts de citation peuvent être réparés
 localement : un point final ajouté à une mission complète, ou une liste séparée
 par des virgules dont chaque élément correspond exactement à une compétence
 requise. Dans ce dernier cas, la citation devient la première compétence de la
 liste, reprise telle quelle depuis l'offre. La réponse IA originale reste dans
 le journal ; le snapshot CV conserve la citation réparée et un avertissement
-`auto_fixed:project_offer_evidence`. Aucun projet, justification ou compétence
-candidat n'est modifié. Les autres erreurs sont signalées, sans appel IA
-supplémentaire. Le contrôle initial reste identique pour pouvoir rejouer les
-demandes de correction déjà sauvegardées.
+`auto_fixed:project_offer_evidence`. Les autres erreurs sont signalées, sans appel IA
+supplémentaire.
 
 Si la sélection reste invalide, la génération conserve cette sélection et ses
 diagnostics, puis continue vers le résumé, la lettre et le rendu. Le dossier
 terminé est **Prêt à candidater**, avec les points à vérifier. Un catalogue de
 moins de trois projets éligibles est également signalé sans interrompre la
-création. Aucun correctif automatique ne retire ou n'ajoute un projet sous un résumé existant.
+création. Les projets retenus proviennent de la dernière réponse du modèle.
 Le parcours normal n'ajoute aucun appel LLM.
 
 La lettre reçoit le CV final et les preuves des seuls projets retenus. HTML,
@@ -88,6 +86,5 @@ reçoit le profil complet et ses règles d'éligibilité.
 
 Les raisons sont conservées dans `project_selection_reasons` du snapshot CV pour
 audit, mais exclues des documents et des sources de relecture. Les anciens
-snapshots sans raisons, y compris avec moins de trois ou plus de quatre projets,
-restent lisibles. Le minimum s'applique aux nouvelles générations ; les dossiers
-existants nécessitent une régénération pour le respecter.
+snapshots restent lisibles avec leur sélection d'origine. Le nombre de trois projets
+s'applique aux nouvelles générations et aux régénérations.

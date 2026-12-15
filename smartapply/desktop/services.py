@@ -15,13 +15,13 @@ from time import monotonic
 from types import SimpleNamespace
 from typing import Any
 
-from sqlalchemy import case, func, or_, select, update
+from sqlalchemy import and_, case, func, or_, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import joinedload, load_only
 from sqlalchemy.orm.attributes import set_committed_value
 
 from smartapply.company_identity import document_company_name
-from smartapply.concurrency import TaskConflictError, job_operation
+from smartapply.concurrency import TaskConflictError, job_operation, project_catalog_publication
 from smartapply.config import ENV_FILE, get_llm_settings, get_settings, get_source_settings
 from smartapply.database import init_db, session_scope, write_session_scope
 from smartapply.database.display_metadata import display_metadata_current
@@ -56,6 +56,7 @@ from smartapply.database.repository import (
     update_application_tracking,
 )
 from smartapply.database.repository import companies as company_repository
+from smartapply.database.repository.company_sends import company_send_count
 from smartapply.database.session import (
     ensure_startup_maintenance_complete,
     run_startup_maintenance,
@@ -100,6 +101,7 @@ from smartapply.jobsearch.offer_state import (
 from smartapply.jobsearch.status import (
     OFFER_FILTER_STATUSES,
     READY_APPLICATION_STATUSES,
+    SCORE_FILTER_STATUSES,
     STATUS_FLOW,
     status_label,
 )
@@ -157,7 +159,7 @@ def _extracted_company(analysis: JobAnalysis | None) -> str:
 
 
 def _display_company(job: Job) -> str:
-    return document_company_name(_extracted_company(job.analysis)) or job.source_company
+    return job.verified_employer_name or document_company_name(_extracted_company(job.analysis)) or job.source_company
 
 
 def _desktop_next_action(status: str, updated_at: datetime | None) -> str:
@@ -291,6 +293,7 @@ class JobRow:
     source_company: str = ""
     extracted_company_name: str = ""
     document_company: str = ""
+    company_sends_two_months: int | None = None
 
 
 @dataclass(frozen=True)
@@ -552,7 +555,7 @@ class DesktopService(AnalysisServiceMixin, GenerationServiceMixin):
             for event_at in sent_events_by_group.values():
                 sent_counts[event_at.astimezone().date()] += 1
             today = datetime.now().astimezone().date()
-            chart_days = [today - timedelta(days=offset) for offset in range(13, -1, -1)]
+            chart_days = [today - timedelta(days=offset) for offset in range(29, -1, -1)]
             sent_by_day = tuple(
                 DashboardDailyPoint(
                     day=day.isoformat(),
@@ -571,7 +574,7 @@ class DesktopService(AnalysisServiceMixin, GenerationServiceMixin):
                             Application.status, Application.updated_at,
                         ),
                         joinedload(Application.job).load_only(
-                            Job.id, Job.source_company, Job.title
+                            Job.id, Job.source_company, Job.verified_employer_name, Job.title
                         ).joinedload(Job.analysis).load_only(JobAnalysis.raw_response),
                     )
                     .order_by(Application.updated_at.desc())
@@ -620,6 +623,7 @@ class DesktopService(AnalysisServiceMixin, GenerationServiceMixin):
         archive_origin: str = "",
         mission_relation: str = "",
         min_llm_score: float | None = None,
+        max_llm_score: float | None = None,
     ) -> list[JobRow] | tuple[list[JobRow], int] | list[int]:
         # Old routes/bookmarks using the review-only state open Prête too.
         if status == JobStatus.QUALITY_REJECTED:
@@ -643,12 +647,11 @@ class DesktopService(AnalysisServiceMixin, GenerationServiceMixin):
             raise ValueError(f"Unsupported mission relation: {mission_relation}")
         if mission_relation and status != JobStatus.ANALYZED:
             raise ValueError("Mission relation is available only for analyzed offers")
-        if min_llm_score is not None and (
-            status not in {
-                JobStatus.ANALYZED, JobStatus.READY_FOR_FORM_SUBMISSION, JobStatus.SENT,
-            } or not 0 <= min_llm_score <= 1
-        ):
-            raise ValueError("Minimum IA score requires analyzed, ready, or sent offers and a value from 0 to 1")
+        if min_llm_score is not None or max_llm_score is not None:
+            minimum = 0 if min_llm_score is None else min_llm_score
+            maximum = 1 if max_llm_score is None else max_llm_score
+            if status not in SCORE_FILTER_STATUSES or not 0 <= minimum <= maximum <= 1:
+                raise ValueError("The IA score range requires analyzed, ready, or sent offers and bounds from 0 to 1")
         reusable_job_ids = set()
         if status in {JobStatus.SCRAPED, JobStatus.ANALYZED, JobStatus.SHORTLISTED}:
             with session_scope() as session:
@@ -663,6 +666,7 @@ class DesktopService(AnalysisServiceMixin, GenerationServiceMixin):
                     Job.id,
                     Job.title,
                     Job.source_company,
+                    Job.verified_employer_name,
                     Job.location,
                     Job.contract_type,
                     Job.remote_policy,
@@ -807,10 +811,13 @@ class DesktopService(AnalysisServiceMixin, GenerationServiceMixin):
             )
             stmt = stmt.where(archive_class == archive_origin)
         stmt = stmt.add_columns(*fit_metadata_columns())
+        score_conditions = []
         if min_llm_score is not None:
-            stmt = stmt.where(or_(
-                ~current_fit_expression(), JobAnalysis.fit_score >= min_llm_score,
-            ))
+            score_conditions.append(JobAnalysis.fit_score >= min_llm_score)
+        if max_llm_score is not None:
+            score_conditions.append(JobAnalysis.fit_score <= max_llm_score)
+        if score_conditions:
+            stmt = stmt.where(or_(~current_fit_expression(), and_(*score_conditions)))
         if mission_relation:
             stmt = stmt.where(
                 func.json_extract(
@@ -824,6 +831,7 @@ class DesktopService(AnalysisServiceMixin, GenerationServiceMixin):
                 or_(
                     Job.title.ilike(term),
                     Job.source_company.ilike(term),
+                    Job.verified_employer_name.ilike(term),
                     func.json_extract(
                         JobAnalysis.raw_response, "$.extracted_company_name"
                     ).ilike(term),
@@ -864,6 +872,7 @@ class DesktopService(AnalysisServiceMixin, GenerationServiceMixin):
                 else_=2,
             ),
             "company": func.coalesce(
+                Job.verified_employer_name,
                 func.nullif(func.json_extract(
                     JobAnalysis.raw_response, "$.extracted_company_name"
                 ), ""), Job.source_company,
@@ -887,6 +896,12 @@ class DesktopService(AnalysisServiceMixin, GenerationServiceMixin):
             "contract": Job.contract_type,
             "status": func.coalesce(Application.status, Job.status),
         }
+        shows_company_sends = status in {JobStatus.ANALYZED, JobStatus.READY_FOR_FORM_SUBMISSION}
+        if shows_company_sends and (not ids_only or sort_key == "company_sends"):
+            recent_sends = company_send_count(datetime.now(timezone.utc))
+            sort_columns["company_sends"] = recent_sends
+            if not ids_only:
+                stmt = stmt.add_columns(recent_sends.label("company_sends_two_months"))
         sort_column = sort_columns.get(sort_key, JobAnalysis.fit_score)
         if sort_key == "operation_date":
             # Group by the displayed local calendar day, then rank that day's
@@ -931,6 +946,9 @@ class DesktopService(AnalysisServiceMixin, GenerationServiceMixin):
                 }
                 for record in records
             }
+            company_sends = {
+                record[0].id: record.company_sends_two_months for record in records
+            } if shows_company_sends else {}
             if status == JobStatus.DUPLICATE_REVIEW:
                 jobs = [
                     job
@@ -962,6 +980,7 @@ class DesktopService(AnalysisServiceMixin, GenerationServiceMixin):
                 self._job_row(
                     job, related_application_id=grouped_ids.get(job.id),
                     fit_summary_data=fit_metadata[job.id],
+                    company_sends_two_months=company_sends.get(job.id),
                 )
                 for job in jobs
             ]
@@ -1141,6 +1160,7 @@ class DesktopService(AnalysisServiceMixin, GenerationServiceMixin):
     def _job_row(
         job: Job, *, related_application_id: int | None = None,
         fit_summary_data: dict | None = None,
+        company_sends_two_months: int | None = None,
     ) -> JobRow:
         years = (
             job.display_metadata.get("required_min_years")
@@ -1174,6 +1194,7 @@ class DesktopService(AnalysisServiceMixin, GenerationServiceMixin):
         return JobRow(
             id=job.id,
             company=_display_company(job),
+            company_sends_two_months=company_sends_two_months,
             source_company=job.source_company,
             extracted_company_name=_extracted_company(job.analysis),
             document_company=document_company_name(_extracted_company(job.analysis)),
@@ -1786,6 +1807,7 @@ class DesktopService(AnalysisServiceMixin, GenerationServiceMixin):
                 stmt = stmt.where(or_(
                     Job.title.ilike(term),
                     Job.source_company.ilike(term),
+                    Job.verified_employer_name.ilike(term),
                     func.json_extract(
                         JobAnalysis.raw_response, "$.extracted_company_name"
                     ).ilike(term),
@@ -2115,7 +2137,9 @@ class DesktopService(AnalysisServiceMixin, GenerationServiceMixin):
         with session_scope() as session:
             job_id = session.scalar(select(Application.job_id).where(Application.id == application_id))
         guard = job_operation([job_id], operation="suivi de candidature") if job_id is not None else nullcontext()
-        with guard, write_session_scope() as session:
+        becoming_ready = status in READY_APPLICATION_STATUSES and not form_submitted
+        catalog_guard = project_catalog_publication() if becoming_ready else nullcontext()
+        with guard, catalog_guard, write_session_scope() as session:
             app = session.get(Application, application_id)
             if app is None:
                 raise ValueError("Candidature introuvable.")
@@ -2141,12 +2165,22 @@ class DesktopService(AnalysisServiceMixin, GenerationServiceMixin):
 
     def archive_analysis_offers(self, job_ids: list[int]) -> list[int]:
         """Archive the exact selection atomically, without touching analysis journals."""
+        return self._archive_offers(job_ids)
+
+    def archive_offers(self, job_ids: list[int], status: str) -> list[int]:
+        if status not in {JobStatus.ANALYZED, JobStatus.READY_FOR_FORM_SUBMISSION}:
+            raise ValueError("Ce filtre ne permet pas d’archiver une sélection d’offres.")
+        return self._archive_offers(job_ids, expected_status=status)
+
+    def _archive_offers(self, job_ids: list[int], *, expected_status: str = "") -> list[int]:
         from smartapply.pipeline.process.analysis_admission import reserved_analysis_job_ids
 
         ids = list(dict.fromkeys(int(value) for value in job_ids if int(value) > 0))
         if not ids:
             return []
         with job_operation(ids, operation="archivage"), write_session_scope() as session:
+            if session.bind.dialect.name == "sqlite":
+                session.execute(text("BEGIN IMMEDIATE"))
             reserved = reserved_analysis_job_ids(session)
             for job_id in ids:
                 if job_id in reserved:
@@ -2154,9 +2188,15 @@ class DesktopService(AnalysisServiceMixin, GenerationServiceMixin):
             archived = []
             for job_id in ids:
                 job = session.get(Job, job_id)
-                if job is not None and offer_state(job).workflow_status != JobStatus.ARCHIVED:
-                    self._archive_job_in_session(session, job)
-                    archived.append(job_id)
+                state = offer_state(job) if job is not None else None
+                if expected_status and (state is None or state.status != expected_status):
+                    raise ValueError("Une offre a changé de statut. Actualisez la liste.")
+                if state is None or state.workflow_status == JobStatus.ARCHIVED:
+                    continue
+                if expected_status == JobStatus.READY_FOR_FORM_SUBMISSION and job.application:
+                    job.application.status = JobStatus.ARCHIVED
+                self._archive_job_in_session(session, job)
+                archived.append(job_id)
             return archived
 
     @staticmethod
@@ -2189,6 +2229,11 @@ class DesktopService(AnalysisServiceMixin, GenerationServiceMixin):
 
         return delete_analysis_offer(job_id)
 
+    def delete_offers(self, job_ids: list[int], status: str):
+        from smartapply.desktop.offer_deletion import delete_offers
+
+        return delete_offers(job_ids, status)
+
     def archive_application(self, application_id: int) -> bool:
         """Archive an application and its associated offer."""
         with session_scope() as session:
@@ -2204,19 +2249,7 @@ class DesktopService(AnalysisServiceMixin, GenerationServiceMixin):
             if application is None or application.job is None:
                 return False
             application.status = JobStatus.ARCHIVED
-            job = application.job
-            components = (
-                dict(job.score.components) if job.score is not None and job.score.components else {}
-            )
-            components.update(
-                {
-                    "rejection_stage": "manual",
-                    "rejection_reasons": ["manual_archive"],
-                    "rejection_summary": "manual_archive",
-                }
-            )
-            set_score(session, job.id, components=components)
-            mark_archived(session, job.id, origin="manual")
+            self._archive_job_in_session(session, application.job)
             return True
 
     def mark_job_sent(self, job_id: int) -> bool:
@@ -2718,28 +2751,45 @@ class DesktopService(AnalysisServiceMixin, GenerationServiceMixin):
 
     @staticmethod
     def minimum_llm_score_percent() -> int:
-        with session_scope() as session:
-            setting = session.get(AppSetting, "minimum_llm_score_percent")
-            if setting is None or setting.value == "none":
-                return -1
+        return DesktopService.llm_score_range_percent()[0]
+
+    @staticmethod
+    def llm_score_range_percent() -> tuple[int, int]:
+        def read_bound(session, key, default):
+            setting = session.get(AppSetting, key)
+            if setting is None:
+                return default
             try:
                 value = int(setting.value)
             except (TypeError, ValueError):
-                return -1
-            return value if 0 <= value <= 100 else -1
+                return default
+            return value if 0 <= value <= 100 else default
+
+        with session_scope() as session:
+            minimum = read_bound(session, "minimum_llm_score_percent", -1)
+            maximum = read_bound(session, "maximum_llm_score_percent", 100)
+        return minimum, maximum if maximum >= minimum else 100
 
     @staticmethod
     def set_minimum_llm_score_percent(value: int) -> int:
-        if not -1 <= value <= 100:
-            raise ValueError("Minimum IA score must be Aucun or 0–100 %")
+        return DesktopService.set_llm_score_range_percent(value, 100)[0]
+
+    @staticmethod
+    def set_llm_score_range_percent(minimum: int, maximum: int) -> tuple[int, int]:
+        if minimum < -1 or not 0 <= maximum <= 100 or minimum > maximum:
+            raise ValueError("IA score bounds must be ordered and between 0 and 100 %")
+        bounds = {
+            "minimum_llm_score_percent": "none" if minimum == -1 else str(minimum),
+            "maximum_llm_score_percent": str(maximum),
+        }
         with write_session_scope() as session:
-            setting = session.get(AppSetting, "minimum_llm_score_percent")
-            stored = "none" if value == -1 else str(value)
-            if setting is None:
-                session.add(AppSetting(key="minimum_llm_score_percent", value=stored))
-            else:
-                setting.value = stored
-        return value
+            for key, value in bounds.items():
+                setting = session.get(AppSetting, key)
+                if setting is None:
+                    session.add(AppSetting(key=key, value=value))
+                else:
+                    setting.value = value
+        return minimum, maximum
 
     @staticmethod
     def source_label(source: str) -> str:

@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import nullcontext
 from pathlib import Path
 
 from smartapply.company_identity import is_known_publisher_name, publisher_reintroduced
-from smartapply.concurrency import application_publication, job_operation
+from smartapply.concurrency import (
+    application_publication,
+    job_operation,
+    project_catalog_publication,
+)
 from smartapply.config import get_settings
 from smartapply.cv import CvAdapter, CvValidator
 from smartapply.cv.motivation_validator import MotivationLetterValidator
+from smartapply.cv.project_selection import require_profile_projects
 from smartapply.cv.role_family import classify
 from smartapply.database import session_scope, write_session_scope
 from smartapply.database.models import Application, Job, JobStatus
@@ -21,7 +27,7 @@ from smartapply.pipeline.apply.persistence import ApplicationPersistenceMixin
 from smartapply.pipeline.output_paths import AtomicApplicationOutput
 from smartapply.pipeline.reports import ApplyReport
 from smartapply.pipeline.snapshots import PublicationSnapshot, check_cancelled
-from smartapply.profile import Profile
+from smartapply.profile import Profile, get_profile
 
 
 class Applier(ApplicationPersistenceMixin, CvWriterMixin):
@@ -36,9 +42,11 @@ class Applier(ApplicationPersistenceMixin, CvWriterMixin):
         validator: CvValidator,
         renderer: ApplicationDocumentRenderer,
         stop_requested: Callable[[], bool] | None = None,
+        use_global_profile: bool = False,
     ):
         self.stop_requested = stop_requested
         self.profile = profile
+        self.use_global_profile = use_global_profile
         self.llm = llm
         self.adapter = adapter
         self.validator = validator
@@ -176,15 +184,17 @@ class Applier(ApplicationPersistenceMixin, CvWriterMixin):
 
             check_cancelled(self.stop_requested)
             artifacts.prepare(report)
-            # Availability and validation are independent: keep every diagnostic
-            # and review decision, but never withhold a rendered dossier because
-            # its text needs checking. Invalid edits remain rejected by the reviewer.
+            # Text review findings remain advisory once every project can be rendered.
             status = JobStatus.READY_FOR_FORM_SUBMISSION
             report.status = status
-            with write_session_scope() as session:
+            catalog_guard = project_catalog_publication() if self.use_global_profile else nullcontext()
+            with catalog_guard, write_session_scope() as session:
+                check_cancelled(self.stop_requested)
                 snapshot.validate(
                     session.get(Job, job_id), session.get(Application, report.application_id)
                 )
+                current_profile = get_profile() if self.use_global_profile else self.profile
+                require_profile_projects(adapted.selected_project_ids, current_profile)
                 # From this point cancellation waits for the atomic section.
                 artifacts.publish(report)
                 self._persist_application(

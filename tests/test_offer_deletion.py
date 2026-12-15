@@ -34,6 +34,7 @@ from smartapply.desktop.offer_deletion import (
     delete_analyzed_offer,
     delete_ready_offer,
 )
+from smartapply.desktop.services import DesktopService
 from smartapply.filtering.hard_reject.types import HardRejectResult
 from smartapply.pipeline.output_deletion import (
     DELETION_PREFIX,
@@ -151,6 +152,67 @@ def test_delete_analyzed_offer_rejects_real_dossier(isolated_db):
         delete_analyzed_offer(job_id)
     with session_scope() as session:
         assert session.get(Job, job_id) is not None
+
+
+@pytest.mark.parametrize(("status", "create_offer"), [
+    (JobStatus.SCRAPED, analysis_offer),
+    (JobStatus.ANALYZED, analyzed_offer),
+    (JobStatus.READY_FOR_FORM_SUBMISSION, ready_offer),
+])
+def test_delete_selected_offers_keeps_unselected_offers(isolated_db, status, create_offer):
+    created = [create_offer(name) for name in ("selected-1", "selected-2", "unselected")]
+    job_ids = [offer[0] if isinstance(offer, tuple) else offer for offer in created]
+    if status == JobStatus.READY_FOR_FORM_SUBMISSION:
+        with write_session_scope() as session:
+            legacy = session.get(Job, job_ids[1])
+            legacy.status = legacy.application.status = JobStatus.QUALITY_REJECTED
+
+    result = DesktopService().delete_offers(job_ids[:2], status)
+
+    assert result.job_ids == tuple(job_ids[:2])
+    assert result.files_removed
+    with session_scope() as session:
+        assert list(session.scalars(select(Job.id))) == [job_ids[2]]
+    if status == JobStatus.READY_FOR_FORM_SUBMISSION:
+        assert not created[0][2].exists() and not created[1][2].exists()
+        assert (created[2][2] / "cv.pdf").exists()
+
+
+def test_delete_selected_ready_offers_keeps_group_when_one_offer_was_sent(isolated_db):
+    first, first_app, first_directory = ready_offer("first")
+    sent, sent_app, sent_directory = ready_offer("sent")
+    with write_session_scope() as session:
+        session.get(Application, sent_app).form_submitted_at = datetime.now(timezone.utc)
+
+    with pytest.raises(ValueError, match="non envoyés"):
+        DesktopService().delete_offers([first, sent], JobStatus.READY_FOR_FORM_SUBMISSION)
+
+    with session_scope() as session:
+        assert session.get(Job, first) is not None
+        assert session.get(Application, first_app) is not None
+        assert session.get(Job, sent) is not None
+    assert (first_directory / "cv.pdf").exists() and (sent_directory / "cv.pdf").exists()
+
+
+def test_archive_selected_ready_offers_preserves_dossiers(isolated_db):
+    first, first_app, first_directory = ready_offer("first")
+    second, second_app, second_directory = ready_offer("second")
+    other, other_app, _ = ready_offer("unselected")
+
+    assert DesktopService().archive_offers([first, second], JobStatus.READY_FOR_FORM_SUBMISSION) == [
+        first, second,
+    ]
+
+    with session_scope() as session:
+        for job_id, app_id in ((first, first_app), (second, second_app)):
+            job = session.get(Job, job_id)
+            assert job.status == JobStatus.ARCHIVED
+            assert job.score.components["archive_origin"] == "manual"
+            assert job.analysis is not None
+            assert session.get(Application, app_id).status == JobStatus.ARCHIVED
+        assert session.get(Job, other).archived_at is None
+        assert session.get(Application, other_app).status == JobStatus.READY_FOR_FORM_SUBMISSION
+    assert (first_directory / "cv.pdf").exists() and (second_directory / "cv.pdf").exists()
 
 
 def test_delete_offer_documents_results_usage_copies_and_completed_batch(isolated_db):
